@@ -6,6 +6,8 @@
 name: daily-refresh
 
 on:
+  schedule:
+    - cron: "37 10 * * *"   # 10:37 UTC daily (05:37 ET in winter, 06:37 in summer)
   workflow_dispatch:
     inputs:
       through:
