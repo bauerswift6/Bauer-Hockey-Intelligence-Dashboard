@@ -2,13 +2,13 @@
   "season": "20262027",
   "season_label": "2026-27",
   "game_type": "regular",
-  "data_through": "2026-12-14",
-  "through_arg": "2026-12-14",
-  "games_included": 535,
-  "games_completed": 535,
+  "data_through": "2026-12-15",
+  "through_arg": "2026-12-15",
+  "games_included": 546,
+  "games_completed": 546,
   "games_excluded": [],
-  "mean_team_gp": 33.44,
-  "rapm_rank_floor_5v5_min": 200.0,
+  "mean_team_gp": 34.12,
+  "rapm_rank_floor_5v5_min": 203.1,
   "qoc_qot_small_sample_min": 200,
   "rapm": {
     "kappa_5v5": 0.0,
@@ -22,69 +22,69 @@
   "xg_models": "frozen xg_model_2025_26_v2.json / xg_sog_model_2025_26.json (season feature 2025)",
   "xg_calibration": {
     "xg_v2": {
-      "xg": 3088.7,
-      "goals": 3170,
-      "pct": -2.56
+      "xg": 3151.6,
+      "goals": 3234,
+      "pct": -2.55
     },
     "xg_sog": {
-      "xg": 3097.6,
-      "goals": 3170,
-      "pct": -2.28
+      "xg": 3161.5,
+      "goals": 3234,
+      "pct": -2.24
     }
   },
   "goalie_attribution_api_agreement": 1.0,
-  "ranked_skaters": 588,
-  "rapm_skaters_5v5": 826,
-  "rapm_skaters_st": 783,
+  "ranked_skaters": 587,
+  "rapm_skaters_5v5": 827,
+  "rapm_skaters_st": 784,
   "rapm_early_sample": true,
   "rapm_reliability": {
     "method": "split-half, random game halves",
     "n_splits": 20,
     "seed": 20262027,
-    "games": 535,
+    "games": 546,
     "min_5v5_min_each_half": 100,
     "min_st_min_each_half": 30,
-    "data_through": "2026-12-14",
+    "data_through": "2026-12-15",
     "offense": {
-      "mean": 0.391,
-      "min": 0.326,
-      "max": 0.447
+      "mean": 0.4,
+      "min": 0.365,
+      "max": 0.448
     },
     "defense": {
-      "mean": 0.221,
-      "min": 0.147,
-      "max": 0.269
+      "mean": 0.236,
+      "min": 0.159,
+      "max": 0.33
     },
     "total": {
-      "mean": 0.346,
-      "min": 0.275,
-      "max": 0.403
+      "mean": 0.359,
+      "min": 0.304,
+      "max": 0.411
     },
     "pp_offense": {
-      "mean": 0.282,
-      "min": 0.104,
-      "max": 0.443
+      "mean": 0.335,
+      "min": 0.15,
+      "max": 0.451
     },
     "pk_defense": {
-      "mean": 0.229,
-      "min": 0.054,
-      "max": 0.393
+      "mean": 0.219,
+      "min": 0.01,
+      "max": 0.394
     },
     "n_5v5": {
-      "mean": 533.1,
-      "min": 518,
-      "max": 549
+      "mean": 540.7,
+      "min": 529,
+      "max": 552
     },
     "n_pp": {
-      "mean": 151.2,
-      "min": 138,
-      "max": 163
+      "mean": 157.1,
+      "min": 139,
+      "max": 165
     },
     "n_pk": {
-      "mean": 84.2,
-      "min": 66,
-      "max": 94
+      "mean": 90.7,
+      "min": 75,
+      "max": 104
     }
   },
-  "generated_at": "2026-12-15T18:13:28"
+  "generated_at": "2026-12-16T16:24:13"
 }
