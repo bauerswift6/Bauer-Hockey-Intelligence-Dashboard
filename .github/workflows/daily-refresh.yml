@@ -1,0 +1,122 @@
+# Daily 2026-27 analytics refresh.
+# Refreshes through yesterday (US Eastern), runs every gate in the refresh plus the
+# games-played check, and pushes only the 2026-27 output files (and the two player
+# metadata CSVs) to main. Any failed check fails the run and nothing is pushed.
+# No new games -> no commit.
+name: daily-refresh
+
+on:
+  workflow_dispatch:
+    inputs:
+      through:
+        description: "Last game date to include (YYYY-MM-DD). Default: yesterday, US Eastern."
+        required: false
+        default: ""
+
+concurrency:
+  group: daily-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-refresh.txt
+
+      - name: Install pinned dependencies
+        run: pip install -r requirements-refresh.txt
+
+      - name: Pick the data-through date
+        id: through
+        run: |
+          if [ -n "${{ inputs.through }}" ]; then T="${{ inputs.through }}"; else T=$(TZ=America/New_York date -d yesterday +%F); fi
+          echo "through=$T" >> "$GITHUB_OUTPUT"
+          echo "Refreshing through $T"
+
+      # 2026-27 shot / shift caches (gitignored). If missing, the refresh refetches the season.
+      - name: Restore 2026-27 shot and shift caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            model/season_cache/shots_20262027.parquet
+            model/season_cache/shifts_20262027.parquet
+            model/season_cache/fetch_log_20262027.csv
+            model/season_cache/goalie_ids_20262027.json
+          key: season-cache-2026-27-${{ github.run_id }}
+          restore-keys: season-cache-2026-27-
+
+      - name: Check the NHL API is reachable
+        run: |
+          curl -fsSL -m 60 -o /dev/null -w "api-web.nhle.com: %{http_code}\n" "https://api-web.nhle.com/v1/schedule/${{ steps.through.outputs.through }}"
+          curl -fsSL -m 60 -o /dev/null -w "api.nhle.com/stats: %{http_code}\n" "https://api.nhle.com/stats/rest/en/team"
+
+      - name: Refresh (fetch, rebuild, gates, promote)
+        run: python model/refresh_2026_27.py --through "${{ steps.through.outputs.through }}"
+
+      - name: Save 2026-27 shot and shift caches
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            model/season_cache/shots_20262027.parquet
+            model/season_cache/shifts_20262027.parquet
+            model/season_cache/fetch_log_20262027.csv
+            model/season_cache/goalie_ids_20262027.json
+          key: season-cache-2026-27-${{ github.run_id }}
+
+      # Hard check: model GP == NHL API GP for every skater and goalie. MoneyPuck GP is
+      # reported but does not fail the run (it can lag a day behind the NHL).
+      - name: Games-played check
+        run: python model/verify_gp_2026_27.py --through "${{ steps.through.outputs.through }}" --mp-optional
+
+      - name: Commit and push the 2026-27 outputs
+        env:
+          THROUGH: ${{ steps.through.outputs.through }}
+        run: |
+          set -euo pipefail
+          ALLOWED="model/game_dates_2026_27.csv model/gsax_2026_27.csv model/gsax_2026_27_display.csv
+          model/qoc_qot_5v5_2026_27.csv model/qoc_qot_5v5_2026_27_display.csv model/rapm_5v5_2026_27.csv
+          model/rapm_display_2026_27.csv model/rapm_st_2026_27.csv model/season_meta_2026_27.json
+          model/skater_xg_2026_27.csv model/team_xg_2026_27.csv model/team_st_xg_2026_27.csv
+          model/xgar_v2_2026_27.csv model/player_handedness.csv model/player_positions.csv"
+
+          # Any other tracked file changing is unexpected: fail without pushing.
+          CHANGED=$(git status --porcelain --untracked-files=no | awk '{print $2}')
+          for f in $CHANGED; do
+            case " $(echo $ALLOWED) " in *" $f "*) ;; *) echo "Unexpected change: $f"; exit 1;; esac
+          done
+
+          # No new games -> no commit (the meta's timestamp changes on every run).
+          OLD=$(git show HEAD:model/season_meta_2026_27.json | python -c "import json,sys;m=json.load(sys.stdin);print(m['games_included'],m['data_through'])")
+          NEW=$(python -c "import json;m=json.load(open('model/season_meta_2026_27.json'));print(m['games_included'],m['data_through'])")
+          echo "committed: $OLD   refreshed: $NEW"
+          if [ "$OLD" = "$NEW" ]; then
+            echo "No new games; nothing to commit."
+            git checkout -- model/
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $ALLOWED
+          git diff --cached --name-only
+          read -r GAMES DT <<< "$NEW"
+          git commit -m "Daily refresh: 2026-27 analytics through $DT ($GAMES games)"
+          git push origin HEAD:main

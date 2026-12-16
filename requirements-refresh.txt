@@ -1,0 +1,23 @@
+# Pinned dependencies for the daily 2026-27 refresh (.github/workflows/daily-refresh.yml).
+# Same versions as the machine that built and verified the 2026-27 outputs, so the
+# frozen xG models score identically. Generated with pip freeze from a fresh venv.
+# On Linux the CPU-only XGBoost wheel (same version) avoids the CUDA/NCCL download.
+beautifulsoup4==4.14.3
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.22
+joblib==1.5.3
+numpy==2.4.4
+pandas==3.0.3
+pyarrow==24.0.0
+python-dateutil==4.0.0
+requests==2.34.0
+scikit-learn==1.8.0
+scipy==1.17.1
+soupsieve==4.1.5
+threadpoolctl==3.8.0
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+xgboost==3.2.0; sys_platform != "linux"
+xgboost-cpu==3.2.0; sys_platform == "linux"
