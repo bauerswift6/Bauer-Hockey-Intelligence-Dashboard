@@ -787,12 +787,12 @@ def api_team_analytics():
             hd_ag = float(row["highDangerShotsAgainst"])
             hdcf_pct = (hd_for / (hd_for + hd_ag) * 100) if (hd_for + hd_ag) > 0 else 50.0
             my_x = my_team_xgf.get(tm)
-            xgf_pct = (float(my_x["xgf_pct"]) if my_x
-                        else round(float(row["xGoalsPercentage"]) * 100, 1))
+            # Own xG only (MoneyPuck xG is validation-only): null if missing.
+            xgf_pct = float(my_x["xgf_pct"]) if my_x else None
             teams.append({
                 "team": tm,
                 "gp": int(row["games_played"]),
-                "xgf_pct": round(xgf_pct, 1),
+                "xgf_pct": round(xgf_pct, 1) if xgf_pct is not None else None,
                 "cf_pct": round(float(row["corsiPercentage"]) * 100, 1),
                 "hdcf_pct": round(hdcf_pct, 1),
             })
@@ -1580,43 +1580,33 @@ def api_skater_onice_leaders():
 # ---------------------------------------------------------------------------
 # Team special teams (PP / PK) from MoneyPuck
 # ---------------------------------------------------------------------------
+TEAM_ST_XG_PATH = os.path.join(os.path.dirname(__file__), "model", f"team_st_xg_{DISPLAY_SEASON_KEY}.csv")
+
+
 @app.route("/api/team-special-teams")
 def api_team_special_teams():
-    """All 32 teams ranked by PP / PK metrics derived from MoneyPuck team CSV."""
+    """All 32 teams' power play and penalty kill for the display season, from
+    model/team_st_xg_<season>.csv (built by the refresh): xGF/60 and xGA/60 from
+    xG v2 on our own 5v4 / 4v5 stints, goals per 60 from the same stints, and
+    the NHL's official PP% / PK% through the same data-through date."""
     def _fetch():
-        df = _mp_teams()
-        for c in ["xGoalsFor", "goalsFor", "xGoalsAgainst", "goalsAgainst",
-                  "iceTime", "games_played"]:
-            if c in df.columns:
-                df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
+        if not os.path.exists(TEAM_ST_XG_PATH):
+            return {"source": "missing", "teams": [],
+                    "message": "Team special-teams table missing. Run model/refresh_2026_27.py."}
+        df = pd.read_csv(TEAM_ST_XG_PATH)
 
-        pp = df[df["situation"] == "5on4"].copy()
-        pk = df[df["situation"] == "4on5"].copy()
-
-        teams = {}
-        for _, r in pp.iterrows():
-            ice60 = float(r["iceTime"]) / 3600 if float(r["iceTime"]) > 0 else 0.01
-            # PP% estimate: avg PP duration ~90s; opportunities = iceTime / 90
-            opps_est = float(r["iceTime"]) / 90 if float(r["iceTime"]) > 0 else 1
-            teams[r["team"]] = {
-                "team": r["team"],
-                "pp_xgf_60": round(float(r["xGoalsFor"]) / ice60, 2),
-                "pp_g_60":   round(float(r["goalsFor"]) / ice60, 2),
-                "pp_pct":    round(float(r["goalsFor"]) / opps_est * 100, 1),
-                "pp_toi_min": int(float(r["iceTime"]) / 60),
-            }
-        for _, r in pk.iterrows():
-            ice60 = float(r["iceTime"]) / 3600 if float(r["iceTime"]) > 0 else 0.01
-            opps_est = float(r["iceTime"]) / 90 if float(r["iceTime"]) > 0 else 1
-            teams.setdefault(r["team"], {"team": r["team"]})
-            teams[r["team"]].update({
-                "pk_xga_60": round(float(r["xGoalsAgainst"]) / ice60, 2),
-                "pk_ga_60":  round(float(r["goalsAgainst"]) / ice60, 2),
-                "pk_pct":    round(100 - (float(r["goalsAgainst"]) / opps_est * 100), 1),
-                "pk_toi_min": int(float(r["iceTime"]) / 60),
-            })
-
-        return {"source": "moneypuck", "teams": list(teams.values())}
+        def _f(v, dp=2):
+            return round(float(v), dp) if pd.notna(v) else None
+        teams = [{
+            "team": r["team"],
+            "pp_xgf_60": _f(r["pp_xgf_60"]), "pp_g_60": _f(r["pp_gf_60"]),
+            "pp_pct": _f(r["pp_pct"], 1), "pp_toi_min": int(round(r["pp_toi_min"])),
+            "pk_xga_60": _f(r["pk_xga_60"]), "pk_ga_60": _f(r["pk_ga_60"]),
+            "pk_pct": _f(r["pk_pct"], 1), "pk_toi_min": int(round(r["pk_toi_min"])),
+        } for _, r in df.iterrows()]
+        return {"source": "self_generated_st_xg+nhl_official_pp_pk",
+                "season": DISPLAY_SEASON, "data_through": _season_meta().get("data_through"),
+                "teams": teams}
 
     return jsonify(cached("team_special_teams", _fetch))
 
@@ -1919,12 +1909,12 @@ def api_playoff_team_analytics():
             hd_ag = float(r.get("highDangerShotsAgainst", 0))
             hdcf_pct = (hd_for / (hd_for + hd_ag) * 100) if (hd_for + hd_ag) > 0 else 50.0
             my_x = my_team_xgf.get(tm)
-            xgf_pct = (float(my_x["xgf_pct"]) if my_x
-                        else round(float(r.get("xGoalsPercentage", 0)) * 100, 1))
+            # Own xG only (MoneyPuck xG is validation-only): null if missing.
+            xgf_pct = float(my_x["xgf_pct"]) if my_x else None
             out.append({
                 "team": tm,
                 "gp": int(r.get("games_played", 0)),
-                "xgf_pct": round(xgf_pct, 1),
+                "xgf_pct": round(xgf_pct, 1) if xgf_pct is not None else None,
                 "cf_pct": round(float(r.get("corsiPercentage", 0)) * 100, 1),
                 "hdcf_pct": round(hdcf_pct, 1),
             })

@@ -13,8 +13,8 @@
   // Glossary blurbs
   // ---------------------------------------------------------------------------
   const BLURBS = {
-    pp: "How dangerous each team is with the man advantage. xGF/60 captures shot quality on the power play; PP% is the rough percentage of opportunities converted. xG-based metrics are more predictive of future PP success.",
-    pk: "How well each team suppresses chances while shorthanded. xGA/60 captures the quality of shots allowed; PK% is the rough percentage of opposing power plays killed off. Lower xGA/60 is better.",
+    pp: "How dangerous each team is with the man advantage. xGF/60 captures shot quality on the power play; PP% is the NHL's official share of power-play opportunities converted. xG-based metrics are more predictive of future PP success.",
+    pk: "How well each team suppresses chances while shorthanded. xGA/60 captures the quality of shots allowed; PK% is the NHL's official share of opposing power plays killed off. Lower xGA/60 is better.",
     style: "How each team plays at 5v5: pace (shot attempts per 60), shooting and save percentages, and PDO (SH% + SV%). PDO regresses to ~100 over time — teams above 100 are typically running hot on percentages, those below are due for a bounce-back.",
     h2h: "Compare any two teams' season-long stats side by side. Useful for matchup previews, trade-deadline analysis, or settling debates.",
   };
@@ -53,12 +53,12 @@
       title: "Power Play Analytics",
       subtitle: BLURBS.pp,
       ehBanner: true,
-      sourceLabel: "Source: MoneyPuck (5on4 situation)",
+      sourceLabel: "Source: xG/60 and G/60 from Hockey Intelligence Hub xG v2 on 5v4 stints · PP% from NHL.com (official)",
       columns: [
         { key: "team", label: "Team" },
-        { key: "pp_xgf_60", label: "xGF/60", title: "Expected goals per 60 min of PP time", fmt: (v) => util.formatNum(v, 2), align: "right" },
-        { key: "pp_g_60",   label: "G/60",   title: "Actual goals per 60 min of PP time", fmt: (v) => util.formatNum(v, 2), align: "right" },
-        { key: "pp_pct",    label: "PP% (est.)", title: "Rough PP% estimate (goals / (iceTime/90s)); see source notes", fmt: (v) => util.formatPct(v, 1), align: "right" },
+        { key: "pp_xgf_60", label: "xGF/60", title: "Expected goals per 60 min of 5v4 time (our xG v2 model)", fmt: (v) => util.formatNum(v, 2), align: "right" },
+        { key: "pp_g_60",   label: "G/60",   title: "Goals per 60 min of 5v4 time", fmt: (v) => util.formatNum(v, 2), align: "right" },
+        { key: "pp_pct",    label: "PP%", title: "Official NHL power-play percentage (PP goals / PP opportunities)", fmt: (v) => util.formatPct(v, 1), align: "right" },
         { key: "pp_toi_min", label: "PP TOI", title: "Total minutes spent on the power play this season", align: "right" },
       ],
       activeSort: { key: "pp_xgf_60", dir: "desc" },
@@ -85,12 +85,12 @@
       title: "Penalty Kill Analytics",
       subtitle: BLURBS.pk,
       ehBanner: true,
-      sourceLabel: "Source: MoneyPuck (4on5 situation)",
+      sourceLabel: "Source: xGA/60 and GA/60 from Hockey Intelligence Hub xG v2 on 4v5 stints · PK% from NHL.com (official)",
       columns: [
         { key: "team", label: "Team" },
-        { key: "pk_xga_60", label: "xGA/60", title: "Expected goals against per 60 min of PK time — lower is better", fmt: (v) => util.formatNum(v, 2), align: "right" },
-        { key: "pk_ga_60",  label: "GA/60",  title: "Actual goals against per 60 min of PK time", fmt: (v) => util.formatNum(v, 2), align: "right" },
-        { key: "pk_pct",    label: "PK% (est.)", title: "Rough PK% estimate; see source notes", fmt: (v) => util.formatPct(v, 1), align: "right" },
+        { key: "pk_xga_60", label: "xGA/60", title: "Expected goals against per 60 min of 4v5 time (our xG v2 model) — lower is better", fmt: (v) => util.formatNum(v, 2), align: "right" },
+        { key: "pk_ga_60",  label: "GA/60",  title: "Goals against per 60 min of 4v5 time", fmt: (v) => util.formatNum(v, 2), align: "right" },
+        { key: "pk_pct",    label: "PK%", title: "Official NHL penalty-kill percentage (times shorthanded without allowing a PP goal)", fmt: (v) => util.formatPct(v, 1), align: "right" },
         { key: "pk_toi_min", label: "PK TOI", title: "Total minutes spent on the penalty kill this season", align: "right" },
       ],
       activeSort: { key: "pk_xga_60", dir: "asc" },  // lower xGA/60 = better

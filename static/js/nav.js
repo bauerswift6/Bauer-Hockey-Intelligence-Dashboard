@@ -110,4 +110,15 @@ document.addEventListener("DOMContentLoaded", () => {
     tab.addEventListener("click", () => selectSubpage(tab.dataset.subpage));
   });
   render();
+
+  // Deep links: /?player=<slug> (profile) and /?ptab=<tab>&p1=..&p2=.. (e.g. Compare
+  // share links) live on the Players page. Open it after every module has run its
+  // own DOMContentLoaded setup, by clicking the tab so any tab listeners fire too.
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("player") || params.get("ptab")) {
+    setTimeout(() => {
+      const tab = $('.subpage-tab[data-subpage="players"]');
+      if (tab && state.subpage !== "players") tab.click();
+    }, 0);
+  }
 });

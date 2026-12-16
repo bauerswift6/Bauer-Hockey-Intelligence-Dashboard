@@ -42,6 +42,7 @@ import fetch_season_2026_27 as F          # noqa: E402
 import update_player_meta_2026_27 as M    # noqa: E402
 import season_chain as C                  # noqa: E402
 import rapm_reliability_2026_27 as REL    # noqa: E402
+import team_st_2026_27 as TS              # noqa: E402
 
 KEY = "2026_27"
 GID = (2026020001, 2026021344)
@@ -52,6 +53,7 @@ PROMOTE = [
     "rapm_5v5_2026_27.csv", "rapm_st_2026_27.csv", "qoc_qot_5v5_2026_27.csv", "gsax_2026_27.csv",
     "skater_xg_2026_27.csv", "team_xg_2026_27.csv", "xgar_v2_2026_27.csv",
     "gsax_2026_27_display.csv", "qoc_qot_5v5_2026_27_display.csv", "rapm_display_2026_27.csv",
+    "team_st_xg_2026_27.csv",
     "season_meta_2026_27.json",       # last: the app reads the data-through date from it
 ]
 
@@ -127,6 +129,20 @@ def run(through: str, workers: int = 8, skip_fetch: bool = False) -> dict:
         for k, v in cal.items():
             if abs(v["pct"]) > XG_GATE_PCT:
                 raise SystemExit(f"STOP: {k} total xG {v['xg']} vs goals {v['goals']} ({v['pct']:+.2f}%) > {XG_GATE_PCT}%")
+
+        # ---- team special teams (5v4 / 4v5 stints) + official NHL PP% / PK% ----
+        data_through = max(dates[dates.game_id.isin(games)].game_date)
+        tst = TS.build(os.path.join(staging, f"rapm_stints_{KEY}.parquet"),
+                       C.T.game_teams(cfg.reg), C.team_abbrevs(cfg))
+        off = TS.nhl_official(data_through)
+        tst = tst.merge(off, on="team", how="outer")
+        bad_gp = tst[tst.model_gp != tst.nhl_gp]
+        if len(tst) != 32 or len(bad_gp) or tst[["pp_xgf_60", "pk_xga_60", "pp_pct", "pk_pct"]].isna().any().any():
+            raise SystemExit(f"STOP: team special teams check failed: {len(tst)} teams, "
+                             f"GP mismatches {bad_gp[['team', 'model_gp', 'nhl_gp']].to_dict('records')}")
+        tst.to_csv(os.path.join(staging, f"team_st_xg_{KEY}.csv"), index=False)
+        log("team special teams", {"teams": len(tst), "pp_xgf_60_mean": round(tst.pp_xgf_60.mean(), 3),
+                                    "pk_xga_60_mean": round(tst.pk_xga_60.mean(), 3)})
 
         # ---- split-half reliability of the RAPM just built (recomputed every refresh) ----
         rel = REL.run(os.path.join(staging, f"rapm_stints_{KEY}.parquet"),

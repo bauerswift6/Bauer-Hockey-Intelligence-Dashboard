@@ -637,6 +637,10 @@
     if (stat.source === "goalies") {
       state.position = "G";
       $$('[data-lb-filter="position"] .seg-btn').forEach((b) => b.classList.toggle("active", b.dataset.value === "G"));
+    } else if (state.position === "G") {
+      // A skater stat after GSAX: clear the Goalies filter GSAX set, back to All.
+      state.position = "all";
+      $$('[data-lb-filter="position"] .seg-btn').forEach((b) => b.classList.toggle("active", b.dataset.value === "all"));
     }
     updateActivePill();
     renderTable();
