@@ -1,7 +1,7 @@
 /* =========================================================
    Players → Leaderboards tab — pill selector + sortable filterable table
-   Sources: MoneyPuck (skaters/goalies), contract values, the composite
-   rating model (/api/composite-ratings), and RAPM (/api/rapm-leaders).
+   Sources: /api/players-full and /api/goalies-full (my models + MoneyPuck
+   counts) and RAPM (/api/rapm-leaders). The composite rating is not shown.
    ========================================================= */
 
 (function () {
@@ -13,9 +13,16 @@
   const GLOSSARY = (window.GLOSSARY_DATA && window.GLOSSARY_DATA.stats) || [];
   const glossaryById = {};
   GLOSSARY.forEach((s) => { glossaryById[s.id] = s; });
+  // RAPM and the RAPM-based QoC/QoT carry the Early sample note in every tooltip.
+  const RAPM_CTX = window.dashUtil ? window.dashUtil.rapmContext() : { early: true, note: "", tagHtml: "", sampleText: "" };
+  const EARLY_SAMPLE_IDS = new Set(["rapm", "qoc", "qot"]);
   function tipFor(glossaryId) {
     const s = glossaryById[glossaryId];
-    return s ? s.def : "";
+    const base = s ? s.def : "";
+    if (EARLY_SAMPLE_IDS.has(glossaryId) && RAPM_CTX.early) {
+      return (base ? base + " " : "") + "Early sample: " + RAPM_CTX.note;
+    }
+    return base;
   }
 
   // z-score / rating formatters (signed)
@@ -34,28 +41,13 @@
   // ---------------------------------------------------------------------------
   // Custom column layouts for the model-driven stats
   // ---------------------------------------------------------------------------
-  const COMPOSITE_COLS = [
-    { key: "name",                   label: "Player",   align: "left", isPlayer: true },
-    { key: "team",                   label: "Team",     align: "left", isTeam: true },
-    { key: "position",               label: "Pos",      align: "left", isPos: true },
-    { key: "composite_rating",       label: "Composite",align: "right", highlight: true,
-      glossaryId: "composite-rating", fmt: zfmt(3), colorScale: true },
-    { key: "rapm_component",         label: "RAPM",     align: "right", fmt: zfmt(2), glossaryId: "rapm" },
-    { key: "individual_component",   label: "Indiv",    align: "right", fmt: zfmt(2) },
-    { key: "relative_xgf_component", label: "RelxGF",   align: "right", fmt: zfmt(2), glossaryId: "rel-xgf" },
-    { key: "playmaking_component",   label: "Play",     align: "right", fmt: zfmt(2) },
-    { key: "power_play_component",   label: "PP",       align: "right", fmt: zfmt(2) },
-    { key: "penalty_kill_component", label: "PK",       align: "right", fmt: zfmt(2) },
-    { key: "toi_minutes",            label: "TOI",      align: "right", fmt: toiFmt },
-  ];
-
-  // REBUILD: /api/rapm-leaders now serves the 2025-26 5v5 RAPM (xG/60, ridge
-  // shrunk toward the 2024-25 estimate, kappa=0.75) joined with special-teams
-  // RAPM. The old shrunk_*/ms_* (multi-season Bayesian) columns are gone.
+  // /api/rapm-leaders serves display-season 5v5 RAPM (xG/60, plain ridge, no
+  // prior season) joined with power-play RAPM. No rank numbers anywhere on RAPM
+  // surfaces; PK defense is hidden (it stays in the CSV).
   const RAPM_TOOLTIP =
-    "5v5 RAPM on xG v2 (xG/60). Ridge regression shrinking each player toward " +
-    "his 2024-25 estimate; the shrinkage strength was chosen by an out-of-sample " +
-    "test. Defense is signed so positive prevents xGA. PK is low confidence.";
+    "5v5 RAPM on xG v2 (xG/60), built only from this season's games with no prior " +
+    "season; values are pulled toward league average when ice time is low. Defense " +
+    "is signed so positive prevents xGA. Early sample: " + RAPM_CTX.note;
 
   // A formatter that prints "—" for null.
   const zfmtNullable = (dp) => (v) => (v == null ? "—" : zfmt(dp)(v));
@@ -69,36 +61,30 @@
     { key: "offensive_rapm",  label: "Off",       align: "right", fmt: zfmtNullable(3) },
     { key: "defensive_rapm",  label: "Def",       align: "right", fmt: zfmtNullable(3) },
     { key: "total_impact",    label: "Impact (xG)", align: "right", fmt: zfmtNullable(2) },
-    { key: "pp_offense",      label: "PP Off",    align: "right", fmt: zfmtNullable(2) },
-    { key: "pk_defense",      label: "PK Def*",   align: "right", fmt: zfmtNullable(2),
-      titleOverride: "PK defense is low confidence (small single-season PK samples)." },
-    { key: "toi_minutes",     label: "TOI",       align: "right", fmt: toiFmt },
+    { key: "toi_5v5_minutes", label: "5v5 TOI",   align: "right", fmt: toiFmt },
   ];
 
-  const PP_RATING_COLS = [
-    { key: "name",                 label: "Player",    align: "left", isPlayer: true },
-    { key: "team",                 label: "Team",      align: "left", isTeam: true },
-    { key: "position",             label: "Pos",       align: "left", isPos: true },
-    { key: "power_play_component", label: "PP Rating", align: "right", highlight: true,
-      glossaryId: "composite-rating", fmt: zfmt(2) },
-    { key: "toi_minutes",          label: "TOI",       align: "right", fmt: toiFmt },
+  const PP_RAPM_TOOLTIP =
+    "Power-play RAPM offense (xG/60 on the power play), built only from this season's " +
+    "games with no prior season. Early sample: " + RAPM_CTX.note;
+
+  const PP_RAPM_COLS = [
+    { key: "name",            label: "Player",    align: "left",  isPlayer: true },
+    { key: "team",            label: "Team",      align: "left",  isTeam: true },
+    { key: "position",        label: "Pos",       align: "left",  isPos: true },
+    { key: "pp_offense",      label: "PP Off",    align: "right", highlight: true,
+      titleOverride: PP_RAPM_TOOLTIP, infoIcon: true, fmt: zfmtNullable(3) },
+    { key: "pp_toi_minutes",  label: "PP TOI",    align: "right", fmt: toiFmt },
+    { key: "toi_5v5_minutes", label: "5v5 TOI",   align: "right", fmt: toiFmt },
   ];
 
-  const PK_RATING_COLS = [
-    { key: "name",                   label: "Player",    align: "left", isPlayer: true },
-    { key: "team",                   label: "Team",      align: "left", isTeam: true },
-    { key: "position",               label: "Pos",       align: "left", isPos: true },
-    { key: "penalty_kill_component", label: "PK Rating", align: "right", highlight: true,
-      glossaryId: "composite-rating", fmt: zfmt(2) },
-    { key: "toi_minutes",            label: "TOI",       align: "right", fmt: toiFmt },
-  ];
-
-  const RAPM_NOTE = "Headline column is the Bayesian-shrunk single-season RAPM " +
-    "(K = 1000 EV min) — weighted toward each player's 16-season career baseline " +
-    "to control for small-sample noise and linemate collinearity. " +
-    "Raw single-season and career values shown alongside for transparency. " +
-    "Players with no career sample (true rookies) show the raw single-season " +
-    "value in both shrunk and single-season columns and \"—\" for career.";
+  const RAPM_NOTE = "Early sample. " + RAPM_CTX.note +
+    (RAPM_CTX.sampleText ? " (" + RAPM_CTX.sampleText + ".)" : "") +
+    " No ranks are shown. The list uses the same minimum-TOI filter as the other leaderboards.";
+  const PP_RAPM_NOTE = "Early sample. " + RAPM_CTX.note +
+    (RAPM_CTX.nSkatersSt ? " (" + Number(RAPM_CTX.nSkatersSt).toLocaleString() + " skaters in the special-teams model" +
+      (RAPM_CTX.dataThrough ? ", data through " + RAPM_CTX.dataThrough : "") + ".)" : "") +
+    " Shows skaters with at least 30 PP minutes. No ranks are shown.";
 
 
   // ---------------------------------------------------------------------------
@@ -133,17 +119,15 @@
     // z-scores are still visible on the Player Detail page as "GAR Component
     // Breakdown" so users can see how the GAR was constructed.
     // REBUILD: RAPM headline now total_rapm (5v5 xG/60) from the rebuilt endpoint.
-    { id: "rapm",         label: "RAPM",            key: "total_rapm", source: "rapm", group: "impact",
-      glossaryId: "rapm", customCols: RAPM_COLS, tableNote: RAPM_NOTE },
-    // Legacy, being rebuilt: GAR / Game Score are composite values. xGAR now uses v2 ixG.
-    { id: "gar",          label: "GAR (legacy)",        key: "gar",        source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "gar", legacyRebuild: true },
-    // TEMP STOPGAP: xGAR back on — now goals above a positional replacement baseline (offense only), on the same scale as GAR, until the composite rebuild
+    { id: "rapm",         label: RAPM_CTX.early ? "RAPM (Early sample)" : "RAPM", key: "total_rapm", source: "rapm", group: "impact",
+      glossaryId: "rapm", customCols: RAPM_COLS, tableNote: RAPM_NOTE, noRank: true },
+    // GAR and Game Score are hidden (2025-26 composite values, not rebuilt for this season).
+    // xGAR: v2 ixG goals above a positional replacement baseline (offense only).
     { id: "xgar",         label: "xGAR",                key: "xgar",       source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "xgar" },
-    { id: "game_score",   label: "Game Score (legacy)", key: "game_score", source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "game-score", legacyRebuild: true },
-    { id: "ixg_60",       label: "ixG per 60",      key: "ixg_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "ixg", minToi: 200 },
-    { id: "icf_60",       label: "iCF per 60",      key: "icf_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "icf", minToi: 200 },
-    { id: "iff_60",       label: "iFF per 60",      key: "iff_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "iff", minToi: 200 },
-    { id: "ihdcf_60",     label: "iHDCF per 60",    key: "ihdcf_60",   source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "ihdcf", minToi: 200 },
+    { id: "ixg_60",       label: "ixG/60 (5v5)",    key: "ixg_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "ixg", minToi: 200 },
+    { id: "icf_60",       label: "iCF/60 (5v5)",    key: "icf_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "icf", minToi: 200 },
+    { id: "iff_60",       label: "iFF/60 (5v5)",    key: "iff_60",     source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "iff", minToi: 200 },
+    { id: "ihdcf_60",     label: "iHDCF/60 (5v5)",  key: "ihdcf_60",   source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "", glossaryId: "ihdcf", minToi: 200 },
     { id: "rush_pct",     label: "Rush Shot %",     key: "rush_pct",   source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "%", glossaryId: "rush-shot-pct", minToi: 200 },
     { id: "rebound_pct",  label: "Rebound Shot %",  key: "rebound_pct",source: "skaters", group: "impact", fmt: (v) => v.toFixed(2), suffix: "%", glossaryId: "rebound-shot-pct", minToi: 200 },
 
@@ -152,21 +136,19 @@
     { id: "es_toi",         label: "TOI at ES",     key: "toi_per_game_min", source: "skaters", group: "usage", fmt: (v) => v.toFixed(2), suffix: " min" },
     { id: "pp_toi",         label: "TOI on PP",     key: "pp_toi_per_game_min", source: "skaters", group: "usage", fmt: (v) => v.toFixed(2), suffix: " min", glossaryId: "pp-toi-game" },
     { id: "pk_toi",         label: "TOI on PK",     key: "pk_toi_per_game_min", source: "skaters", group: "usage", fmt: (v) => v.toFixed(2), suffix: " min", glossaryId: "pk-toi-game" },
-    // QoC / QoT — weighted average GAR (composite_war) of opponents /
-    // teammates over 2025-26 shared ice time. Built from the per-game
-    // shift-overlap pipeline in model/build_qoc_qot.py.
-    // REBUILD: QoC/QoT are 5v5 (opponents'/teammates' 5v5 RAPM xG/60). Headline is
-    // the within-position percentile; raw xG/60 rides along as a secondary column.
+    // QoC / QoT: duration-weighted 5v5 RAPM (xG/60) of opponents / teammates over
+    // this season's shared 5v5 ice time. Headline is the within-position
+    // percentile; raw xG/60 rides along. Tooltips carry the Early sample note.
     { id: "qoc",  label: "QoC (5v5 %ile)",  key: "qoc_pctile", source: "skaters", group: "usage", fmt: (v) => v != null ? Math.round(v) : "—", suffix: "", glossaryId: "qoc",
       secondaryCols: [{ key: "qoc", label: "QoC xG/60", align: "right", fmt: (v) => v != null ? (v >= 0 ? "+" : "") + v.toFixed(3) : "—" }] },
     { id: "qot",  label: "QoT (5v5 %ile)",  key: "qot_pctile", source: "skaters", group: "usage", fmt: (v) => v != null ? Math.round(v) : "—", suffix: "", glossaryId: "qot",
       secondaryCols: [{ key: "qot", label: "QoT xG/60", align: "right", fmt: (v) => v != null ? (v >= 0 ? "+" : "") + v.toFixed(3) : "—" }] },
 
     // ---- Special Teams ----
-    { id: "pp_rating",  label: "PP Rating",  key: "power_play_component",   source: "composite", group: "special",
-      glossaryId: "composite-rating", customCols: PP_RATING_COLS },
-    { id: "pk_rating",  label: "PK Rating",  key: "penalty_kill_component", source: "composite", group: "special",
-      glossaryId: "composite-rating", customCols: PK_RATING_COLS },
+    // PP RAPM (Early sample). The composite PP/PK Ratings are hidden (2025-26
+    // composite values); PK RAPM defense is hidden (kept in the CSV).
+    { id: "pp_rapm",    label: RAPM_CTX.early ? "PP RAPM (Early sample)" : "PP RAPM", key: "pp_offense", source: "rapm", group: "special",
+      glossaryId: "rapm", customCols: PP_RAPM_COLS, tableNote: PP_RAPM_NOTE, noRank: true, minPpToi: 30 },
     { id: "pp_points",  label: "PP Points",  key: "pp_points",  source: "skaters", group: "special", fmt: (v) => v, suffix: "" },
     { id: "pp_goals",   label: "PP Goals",   key: "pp_goals",   source: "skaters", group: "special", fmt: (v) => v, suffix: "" },
     { id: "pp_assists", label: "PP Assists", key: "pp_assists", source: "skaters", group: "special", fmt: (v) => v, suffix: "" },
@@ -194,7 +176,7 @@
   ];
 
   // Cached datasets
-  const data = { skaters: null, goalies: null, composite: null, rapm: null };
+  const data = { skaters: null, goalies: null, rapm: null };
 
   function teamLogo(team) {
     return team ? `https://assets.nhle.com/logos/nhl/svg/${team}_light.svg` : "";
@@ -219,28 +201,6 @@
   // fetchContracts() removed 2026-06-15 along with the four Contract / Value
   // leaderboard chips. /api/contract-values is still hit by the Contract
   // Value tab via static/js/contract_value.js.
-
-// Composite — qualified players only; normalize schema for the generic renderer.
-  async function fetchComposite() {
-    if (data.composite) return data.composite;
-    const r = await fetch("/api/composite-ratings");
-    const d = await r.json();
-    if (!d.built) {
-      data.composite = { blocked: true, message: d.message || "Composite ratings not built." };
-      return data.composite;
-    }
-    const players = (d.full_dataset || [])
-      .filter((p) => p.sample_size_flag === "ok")
-      .map((p) => ({
-        ...p,
-        name: p.player_name,
-        playerId: p.player_id,
-        toi_min: p.toi_minutes,
-        team_logo: teamLogo(p.team),
-      }));
-    data.composite = { players };
-    return data.composite;
-  }
 
   // RAPM — full dataset; normalize schema. RAPM rows carry no position field
   // (the model never tracked it), so join position from the MoneyPuck skater set.
@@ -279,10 +239,8 @@
   }
 
   function extraColsFor(stat) {
-    // TEMP STOPGAP: xGAR back on (goals-scale, replacement baseline) — side columns restored until the composite rebuild
-    if (stat.id === "gar") return [{ key: "xgar", label: "xGAR", align: "right", fmt: (v) => v != null ? v.toFixed(2) : "—" }];
-    if (stat.id === "xgar") return [{ key: "gar", label: "GAR", align: "right", fmt: (v) => v != null ? v.toFixed(2) : "—" }];
-    if (stat.id === "ixg_60") return [{ key: "icf_60", label: "iCF/60", align: "right", fmt: (v) => v.toFixed(2) }];
+    // GAR side columns removed (GAR hidden).
+    if (stat.id === "ixg_60") return [{ key: "icf_60", label: "iCF/60 (5v5)", align: "right", fmt: (v) => v.toFixed(2) }];
     if (stat.id === "rel_cf_pct") return [{ key: "cf_pct", label: "CF%", align: "right", fmt: (v) => v.toFixed(2) + "%" }];
     if (stat.id === "shooting_pct") return [{ key: "shots", label: "Shots", align: "right" }];
     // gar_per_mil / xgar_per_mil side columns removed with the Contract /
@@ -346,8 +304,8 @@
     return rows.filter((r) => (r.name || "").toLowerCase().includes(ql));
   }
   function applyMinToi(rows, stat) {
-    // composite / rapm carry their own qualification — don't TOI-filter them
-    if (stat.source === "composite" || stat.source === "rapm") return rows;
+    // PP RAPM: power-play minutes floor; 5v5 RAPM: the usual min-TOI slider on 5v5 TOI.
+    if (stat.minPpToi) return rows.filter((r) => (r.pp_toi_minutes || 0) >= stat.minPpToi);
     if (stat.source === "goalies") return rows.filter((r) => r.gp >= state.minGames);
     const minToi = Math.max(state.minToi, stat.minToi || 0);
     return rows.filter((r) => r.toi_min >= minToi);
@@ -417,16 +375,6 @@
       } else if (stat.source === "goalies") {
         rows = await fetchGoalies();
         sourceText = "Source: Hockey Intelligence Hub models · counts from MoneyPuck";
-      } else if (stat.source === "composite") {
-        const c = await fetchComposite();
-        if (c.blocked) {
-          spinner.hidden = true;
-          blocked.innerHTML = `<strong>Composite ratings unavailable</strong><br>${esc(c.message || "")}`;
-          blocked.hidden = false;
-          return;
-        }
-        rows = c.players;
-        sourceText = "Source: Composite Rating model (Phase 2.5 v2)";
       } else if (stat.source === "rapm") {
         const c = await fetchRapm();
         if (c.blocked) {
@@ -436,7 +384,8 @@
           return;
         }
         rows = c.players;
-        sourceText = "Source: single-season RAPM (2025-26) shrunk toward 16-season career prior (K = 1000 EV min)";
+        sourceText = "Source: Hockey Intelligence Hub RAPM — " + (RAPM_CTX.sampleText || "this season only") +
+          ", plain ridge, no prior season" + (RAPM_CTX.early ? " · Early sample" : "");
       }
     } catch (e) {
       spinner.hidden = true;
@@ -498,7 +447,8 @@
     const footer = $("#lb-footer");
 
     // Build column set: custom layout, or universal + active + extras
-    let cols = [{ key: "_rank", label: "#", align: "right" }];
+    // No rank / row numbers on RAPM surfaces.
+    let cols = stat.noRank ? [] : [{ key: "_rank", label: "#", align: "right" }];
     if (stat.customCols) {
       stat.customCols.forEach((c) => cols.push(c));
     } else {
@@ -589,6 +539,7 @@
     }
     if (stat.tableNote) {
       note.textContent = stat.tableNote;
+      if (stat.noRank && RAPM_CTX.early) note.insertAdjacentHTML("afterbegin", RAPM_CTX.tagHtml + " ");
       note.hidden = false;
     } else {
       note.hidden = true;

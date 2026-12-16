@@ -74,11 +74,11 @@
         </header>
         <p class="stat-def">${escHtml(stat.def)}</p>
         <p class="stat-explain">${escHtml(stat.explain)}</p>
-        <div class="benchmarks">
+        ${Array.isArray(stat.tiers) && stat.tiers.length ? `<div class="benchmarks">
           <div class="benchmarks-label">By the numbers</div>
           ${renderBenchmarkBar(stat.tiers)}
           ${renderBenchmarkTable(stat.tiers)}
-        </div>
+        </div>` : ""}
         <div class="stat-meta-row stat-why">
           <span class="stat-meta-label">Why front offices use this</span>
           <span class="stat-meta-text">${escHtml(stat.why)}</span>

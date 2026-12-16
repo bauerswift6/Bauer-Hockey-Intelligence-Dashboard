@@ -29,7 +29,17 @@ log = logging.getLogger("nhl_brief")
 # Config
 # ---------------------------------------------------------------------------
 NHL_API = "https://api-web.nhle.com/v1"
-MP_BASE = "https://moneypuck.com/moneypuck/playerData/seasonSummary/2025/regular"
+
+# Season shown by every analytics surface (Players, Teams, Goalies, Playoffs
+# analytics). Everything below is derived from this one constant. Live NHL API
+# calls (scores, standings, rosters, game logs, headshots) keep using
+# current_season(), which follows the NHL schedule.
+DISPLAY_SEASON = "20262027"
+DISPLAY_SEASON_START = DISPLAY_SEASON[:4]                               # "2026" (MoneyPuck folder)
+DISPLAY_SEASON_LABEL = f"{DISPLAY_SEASON[:4]}-{DISPLAY_SEASON[6:]}"     # "2026-27"
+DISPLAY_SEASON_KEY = f"{DISPLAY_SEASON[:4]}_{DISPLAY_SEASON[6:]}"       # "2026_27" (model file suffix)
+MP_BASE = f"https://moneypuck.com/moneypuck/playerData/seasonSummary/{DISPLAY_SEASON_START}/regular"
+MP_PLAYOFFS_TEAMS_URL = f"https://moneypuck.com/moneypuck/playerData/seasonSummary/{DISPLAY_SEASON_START}/playoffs/teams.csv"
 NST_BASE = "https://www.naturalstattrick.com"   # only used by the (blocked) line-combinations attempt
 
 HEADERS = {
@@ -335,6 +345,7 @@ def index():
         season=info["season"],
         season_label=info["label"],
         season_state=season_state(),
+        analytics_meta=_client_analytics_meta(),
     )
 
 
@@ -686,7 +697,13 @@ def api_gar_leaders():
     (model/composite_ratings_sim.csv)."""
     position = (request.args.get("position") or "all").upper()
 
-    def _fetch():
+    # GAR is a 2025-26 composite value and must not sit beside 2026-27 stats.
+    # Hidden until the composite is rebuilt; the original body is kept below.
+    return jsonify({"source": "hidden", "metric": "GAR", "position": position,
+                    "players": [],
+                    "note": f"GAR is hidden: it has not been rebuilt for {DISPLAY_SEASON_LABEL}."})
+
+    def _fetch():  # retained for restore; unreachable while GAR is hidden
         df_meta = _mp_skaters()
         df_meta = df_meta[df_meta["situation"] == "all"].copy()
         df_meta = _position_filter_df(df_meta, position)
@@ -720,8 +737,8 @@ def api_gar_leaders():
 # xGAR leaderboard
 @app.route("/api/xgar-leaders")
 def api_xgar_leaders():
-    """Top 10 skater xGAR — sourced from my self-generated xG-driven xGAR
-    (model/skater_xgar_self_generated.csv, from my xG model on individual shots)."""
+    """Top 10 skater xGAR for the display season (model/xgar_v2_<season>.csv:
+    v2 ixG minus a positional replacement baseline). No GAR column."""
     position = (request.args.get("position") or "all").upper()
 
     def _fetch():
@@ -730,27 +747,24 @@ def api_xgar_leaders():
         df_meta = _position_filter_df(df_meta, position)
         meta_by_pid = {int(r["playerId"]): r for _, r in df_meta.iterrows()}
 
-        xgar_lookup = _load_skater_xgar()
-        comp_lookup = _load_composite_war()
+        xgar_lookup = _load_xgar_v2()
         rows = []
-        for pid, x in xgar_lookup.items():
+        for pid, xgar_val in xgar_lookup.items():
             if pid not in meta_by_pid:
                 continue
             m = meta_by_pid[pid]
-            gar_val = comp_lookup.get(pid, {}).get("composite_war", 0.0)
             rows.append({
                 "name": m["name"],
                 "team": m["team"],
                 "position": m["position"],
-                "xgar_value": round(float(x["xgar"]), 2),
-                # TEMP STOPGAP: GAR x12 (undo WAR_UNIT 0.5, times 6 goals per win), to be replaced by the composite rebuild
-                "gar_value": round(float(gar_val) * 12, 2),
+                "xgar_value": round(float(xgar_val), 2),
                 "games": int(m.get("games_played", 0)),
             })
         rows.sort(key=lambda r: r["xgar_value"], reverse=True)
         return {
             "source": "self_generated",
-            "metric": "xGAR (my xG model applied to individual shots, wins-units)",
+            "season": DISPLAY_SEASON,
+            "metric": f"xGAR ({DISPLAY_SEASON_LABEL}, v2 xG on individual shots, goals above a positional replacement baseline)",
             "players": rows[:10],
         }
 
@@ -1506,7 +1520,8 @@ def api_skater_onice_leaders():
             if c in df.columns:
                 df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
 
-        df = df[df["icetime"] >= MIN_TOI_SECONDS_500].copy()
+        floor_min = _rank_floor_min()
+        df = df[df["icetime"] >= floor_min * 60].copy()
 
         # HDCF%
         hd_total = df["OnIce_F_highDangerShots"] + df["OnIce_A_highDangerShots"]
@@ -1542,7 +1557,7 @@ def api_skater_onice_leaders():
         return {
             "source": "self_generated_onice_xgf+moneypuck_counts",
             "metric": metric,
-            "min_toi_min": 500,
+            "min_toi_min": round(floor_min),
             "players": [
                 {
                     "name": r["name"],
@@ -1806,8 +1821,9 @@ def api_goalies_extended():
             # was on the ice for, minus actual goals against)
             pid = int(r["playerId"])
             my_g = my_gsax.get(pid)
-            gsax = float(my_g["gsax"]) if my_g else (float(r["xGoals"]) - goals)
-            gsax_60 = (gsax / (float(r["icetime"]) / 3600)) if float(r["icetime"]) > 0 else 0
+            # Own model only (MoneyPuck analytics are validation-only): null if missing.
+            gsax = float(my_g["gsax"]) if my_g else None
+            gsax_60 = my_g.get("gsax_60") if my_g else None   # model's own TOI denominator
             gp = int(r["games_played"])
             gaa = (goals / (toi_min / 60)) if toi_min > 0 else 0
 
@@ -1823,8 +1839,8 @@ def api_goalies_extended():
                 "sv_pct": round(sv_pct, 2),
                 "hdsv_pct": round(hdsv_pct, 2),
                 "mdsv_pct": round(mdsv_pct, 2),
-                "gsax": round(gsax, 2),
-                "gsax_60": round(gsax_60, 3),
+                "gsax": round(gsax, 2) if gsax is not None else None,
+                "gsax_60": round(float(gsax_60), 3) if gsax_60 is not None else None,
                 "gaa": round(gaa, 2),
                 "qs": qs["qs"],
                 "qs_pct": qs["qs_pct"],
@@ -1869,7 +1885,7 @@ def api_playoff_stats_leaders():
 # ---------------------------------------------------------------------------
 # Playoff team analytics (MoneyPuck playoffs CSV)
 # ---------------------------------------------------------------------------
-MP_PLAYOFFS_TEAMS_URL = "https://moneypuck.com/moneypuck/playerData/seasonSummary/2025/playoffs/teams.csv"
+# MP_PLAYOFFS_TEAMS_URL is derived from DISPLAY_SEASON in the config block.
 
 
 @app.route("/api/playoff-team-analytics")
@@ -1880,7 +1896,8 @@ def api_playoff_team_analytics():
         except Exception as e:
             log.warning("MoneyPuck playoffs CSV failed, falling back to regular season: %s", e)
             df = _mp_teams()
-            fallback_note = "MoneyPuck playoff CSV unavailable — showing regular-season 5v5 stats as proxy."
+            fallback_note = (f"No {DISPLAY_SEASON_LABEL} playoff data yet — showing "
+                             f"{DISPLAY_SEASON_LABEL} regular-season 5v5 stats instead.")
         else:
             fallback_note = None
 
@@ -1913,7 +1930,11 @@ def api_playoff_team_analytics():
             })
         out.sort(key=lambda t: t["xgf_pct"], reverse=True)
         return {
-            "source": "self_generated_xgf_regular_season+moneypuck_playoff_counts",
+            "source": ("self_generated_xgf_regular_season+moneypuck_regular_season_counts"
+                       if fallback_note else
+                       "self_generated_xgf_regular_season+moneypuck_playoff_counts"),
+            "season": DISPLAY_SEASON,
+            "is_regular_season_fallback": bool(fallback_note),
             "fallback_note": fallback_note or "xGF% is the regular-season value from my own xG model; playoff CF% and HDCF% are from MoneyPuck playoff counts.",
             "teams": out,
         }
@@ -1952,25 +1973,13 @@ _MP_NAME_ALIASES = {
 }
 
 
-# --- Self-generated dashboard analytics (2026-06-07 single-season refactor) -
-# Players-section analytical metrics reflect the 2025-26 regular season only.
+# --- Self-generated dashboard analytics ---------------------------------------
+# Players / Teams / Goalies analytics show DISPLAY_SEASON only (built by
+# model/refresh_2026_27.py; files derived from DISPLAY_SEASON_KEY below).
 # The simulator still uses multi-season talent estimates (composite_ratings_sim.csv).
-#
-#   Players-section paths (single-season 25-26):
-#     GAR        → composite_ratings_single_season.csv (composite_war column)
-#     RAPM       → rapm_single_season.csv
-#     xGAR       → skater_xgar_self_generated.csv
-#     Game Score → skater_game_score_self_generated.csv
-#
-#   Common paths (single-season facts about 25-26):
-#     Goalie GSAX     → goalie_gsax_self_generated.csv
-#     Team xGF%       → team_xgf_self_generated.csv
-#     Skater on-ice   → skater_onice_xgf_self_generated.csv
-#
-# Build these with:
-#     python3 model/build_self_generated_stats.py
-#     python3 model/train_rapm_single_season.py
-#     python3 model/build_composite_single_season.py --save
+# GAR, Game Score, the GAR off/def split and sustainability are hidden (None):
+# they are 2025-26 composite values. The legacy paths below are kept only for
+# the composite/simulator endpoints and for restore; no display route reads them.
 SKATER_XGAR_PATH = os.path.join(os.path.dirname(__file__), "model",
                                   "skater_xgar_self_generated.csv")
 GOALIE_GSAX_PATH = os.path.join(os.path.dirname(__file__), "model",
@@ -1981,19 +1990,83 @@ ONICE_XGF_PATH = os.path.join(os.path.dirname(__file__), "model",
                                "skater_onice_xgf_self_generated.csv")
 GAME_SCORE_PATH = os.path.join(os.path.dirname(__file__), "model",
                                 "skater_game_score_self_generated.csv")
-# --- 2025-26 rebuild (v2 xG / 5v5+ST RAPM / QoC-QoT / SOG GSAX) display files ---
-# Display loaders below are repointed to these; the old self-generated files stay
-# on disk untouched (some feed the composite/simulator pipelines, which are NOT
-# switched). See integration_switch_report.md.
-SKATER_XG_V2_PATH = os.path.join(os.path.dirname(__file__), "model", "skater_xg_2025_26.csv")
-TEAM_XG_V2_PATH = os.path.join(os.path.dirname(__file__), "model", "team_xg_2025_26.csv")
-GSAX_DISPLAY_PATH = os.path.join(os.path.dirname(__file__), "model", "gsax_2025_26_display.csv")
-QOC_QOT_DISPLAY_PATH = os.path.join(os.path.dirname(__file__), "model", "qoc_qot_5v5_2025_26_display.csv")
-RAPM_DISPLAY_PATH = os.path.join(os.path.dirname(__file__), "model", "rapm_display_2025_26.csv")
+# --- Display files (v2 xG / 5v5+ST RAPM / QoC-QoT / SOG GSAX) -----------------
+# The six display files are derived from DISPLAY_SEASON (built by
+# model/refresh_2026_27.py for 2026-27).
+_MODEL_DIR = os.path.join(os.path.dirname(__file__), "model")
+SKATER_XG_V2_PATH = os.path.join(_MODEL_DIR, f"skater_xg_{DISPLAY_SEASON_KEY}.csv")
+TEAM_XG_V2_PATH = os.path.join(_MODEL_DIR, f"team_xg_{DISPLAY_SEASON_KEY}.csv")
+GSAX_DISPLAY_PATH = os.path.join(_MODEL_DIR, f"gsax_{DISPLAY_SEASON_KEY}_display.csv")
+QOC_QOT_DISPLAY_PATH = os.path.join(_MODEL_DIR, f"qoc_qot_5v5_{DISPLAY_SEASON_KEY}_display.csv")
+RAPM_DISPLAY_PATH = os.path.join(_MODEL_DIR, f"rapm_display_{DISPLAY_SEASON_KEY}.csv")
+SEASON_META_PATH = os.path.join(_MODEL_DIR, f"season_meta_{DISPLAY_SEASON_KEY}.json")
 # xGAR display, recomputed with the identical stopgap formula on v2 ixG. Only the
 # DISPLAYED xGAR reads this; the GAR off/def split still uses the old xGAR ixG
 # (_load_skater_xgar), which is unchanged. See xgar_v2_report.md.
-XGAR_V2_PATH = os.path.join(os.path.dirname(__file__), "model", "xgar_v2_2025_26.csv")
+XGAR_V2_PATH = os.path.join(_MODEL_DIR, f"xgar_v2_{DISPLAY_SEASON_KEY}.csv")
+
+RAPM_EARLY_SAMPLE_NOTE = (f"Built only from {DISPLAY_SEASON_LABEL} games. Single player values are "
+                          "noisy, especially defense, and can be far from a player's true level.")
+
+
+def _season_meta() -> dict:
+    """model/season_meta_<season>.json (written by the refresh). Cached."""
+    def _fn():
+        try:
+            with open(SEASON_META_PATH) as f:
+                return json.load(f)
+        except Exception as e:
+            log.warning("season meta unavailable: %s", e)
+            return {}
+    return cached("season_meta", _fn)
+
+
+def _rank_floor_min() -> float:
+    """Stored 5v5-minute floor for RAPM-style leaderboards (500 before the meta exists)."""
+    return float(_season_meta().get("rapm_rank_floor_5v5_min", 500))
+
+
+def _rapm_context() -> dict:
+    """What every RAPM surface shows beside the values."""
+    m = _season_meta()
+    rel = m.get("rapm_reliability") or {}
+    return {
+        "early_sample": bool(m.get("rapm_early_sample", True)),
+        "note": RAPM_EARLY_SAMPLE_NOTE,
+        "n_skaters_5v5": m.get("rapm_skaters_5v5"),
+        "n_skaters_st": m.get("rapm_skaters_st"),
+        "data_through": m.get("data_through"),
+        "season_label": DISPLAY_SEASON_LABEL,
+        "reliability": {k: rel.get(k) for k in ("offense", "defense", "total", "pp_offense")}
+                       | {"n_splits": rel.get("n_splits"), "data_through": rel.get("data_through")},
+    }
+
+
+def _client_analytics_meta() -> dict:
+    """Small, display-only subset of the season meta injected into the page."""
+    m = _season_meta()
+    dt = m.get("data_through")
+    try:
+        d = datetime.strptime(dt, "%Y-%m-%d")
+        through_label = f"Analytics through {d.strftime('%b')} {d.day}, {d.year}"
+    except Exception:
+        through_label = f"{DISPLAY_SEASON_LABEL} analytics"
+    return {
+        "season": DISPLAY_SEASON,
+        "season_label": DISPLAY_SEASON_LABEL,
+        "data_through": dt,
+        "through_label": through_label,
+        "games_included": m.get("games_included"),
+        "rapm_rank_floor_5v5_min": m.get("rapm_rank_floor_5v5_min"),
+        "rapm": _rapm_context(),
+    }
+
+
+@app.route("/api/analytics-meta")
+def api_analytics_meta():
+    """Display season, data-through date and RAPM context (Early sample tag,
+    split-half reliability) for the analytics pages."""
+    return jsonify(_client_analytics_meta())
 # composite_war used by the Players section now points at the single-season
 # build. The simulator still reads composite_ratings_sim.csv directly via
 # model/build_team_strength.py and model/simulate_season.py — both unchanged.
@@ -2043,7 +2116,7 @@ def _load_composite_war() -> dict[int, dict]:
 
 def _load_goalie_gsax() -> dict[int, dict]:
     """player_id → GSAX — REBUILD: shots-on-goal xG, all-situations RECENTERED to
-    league total 0 (model/gsax_2025_26_display.csv). `gsax` is the recentered
+    league total 0 (model/gsax_<season>_display.csv). `gsax` is the recentered
     all-situations headline; 5v5/PK splits and expected-save% are included for the
     goalie detail view. Old goalie_gsax_self_generated.csv stays on disk (it still
     feeds the composite pipeline). gsax_war is not surfaced in the UI."""
@@ -2075,7 +2148,7 @@ def _load_goalie_gsax() -> dict[int, dict]:
 
 def _load_team_xgf() -> dict[str, dict]:
     """team_abbrev → {xgf, xga, xgf_pct} — REBUILD: v2 xG, all situations
-    (model/team_xg_2025_26.csv). Old team_xgf_self_generated.csv stays on disk."""
+    (model/team_xg_<season>.csv). Old team_xgf_self_generated.csv stays on disk."""
     def _fn():
         if not os.path.exists(TEAM_XG_V2_PATH):
             return {}
@@ -2091,7 +2164,7 @@ def _load_team_xgf() -> dict[str, dict]:
 
 def _load_onice_xgf() -> dict[int, dict]:
     """player_id → {xgf, xga, xgf_pct, rel_x, shifts, team} — REBUILD: 5v5 on-ice
-    v2 xG (model/skater_xg_2025_26.csv, *_5v5 columns). One row per player already;
+    v2 xG (model/skater_xg_<season>.csv, *_5v5 columns). One row per player already;
     rel_x is not recomputed here (0.0). Old onice file stays on disk."""
     def _fn():
         if not os.path.exists(SKATER_XG_V2_PATH):
@@ -2109,7 +2182,7 @@ def _load_onice_xgf() -> dict[int, dict]:
 
 
 def _load_skater_xg_v2() -> dict[int, dict]:
-    """player_id → v2 individual xG (model/skater_xg_2025_26.csv). REBUILD: used
+    """player_id → v2 individual xG (model/skater_xg_<season>.csv). REBUILD: used
     for the DISPLAYED ixG / ixG-60; xGAR keeps its own legacy source."""
     def _fn():
         if not os.path.exists(SKATER_XG_V2_PATH):
@@ -2127,8 +2200,8 @@ def _load_skater_xg_v2() -> dict[int, dict]:
 
 
 def _load_xgar_v2() -> dict[int, float]:
-    """player_id -> xGAR recomputed on v2 ixG (model/xgar_v2_2025_26.csv). Display
-    only; the GAR off/def split keeps the old xGAR source (_load_skater_xgar)."""
+    """player_id -> xGAR recomputed on v2 ixG (model/xgar_v2_<season>.csv). Display
+    only."""
     def _fn():
         if not os.path.exists(XGAR_V2_PATH):
             return {}
@@ -2157,7 +2230,7 @@ QOC_QOT_PATH = os.path.join(os.path.dirname(__file__), "model",
 
 def _load_qoc_qot() -> dict[int, dict]:
     """player_id → QoC/QoT — REBUILD: 5v5, teammates'/opponents' 5v5 RAPM xG/60
-    (model/qoc_qot_5v5_2025_26_display.csv). `qoc`/`qot` are the raw xG/60 values;
+    (model/qoc_qot_5v5_<season>_display.csv). `qoc`/`qot` are the raw xG/60 values;
     `qoc_pctile`/`qot_pctile` are the within-position percentiles (the headline),
     with `small_sample` for <200 5v5 min. qot_toi is not loaded; qoc_toi is kept in
     the file but not surfaced. Old skater_qoc_qot_single_season.csv stays on disk."""
@@ -2464,29 +2537,15 @@ def _merge_contracts_with_moneypuck(contracts: list[dict]) -> list[dict]:
     goalies_all["norm"] = goalies_all["name"].apply(_norm_name)
     goalies_all_idx = goalies_all.set_index("norm")
 
-    # Self-generated lookups for GAR / xGAR / GSAX / PP-PK
-    composite_by_pid = _load_composite_war()
-    xgar_by_pid      = _load_skater_xgar()
+    # Self-generated lookups. Skater GAR, the GAR off/def split, surplus value
+    # and the age-curve projection are 2025-26 composite values: hidden (None)
+    # until the composite is rebuilt for the display season. Goalie GSAX and
+    # skater xGAR are display-season values.
     gsax_by_pid      = _load_goalie_gsax()
-    pp_pk_index_by_pid = _build_pp_pk_gar_index()
 
     age_data = _bulk_fetch_ages(contracts)
     ages = age_data["ages"]
     pids = age_data["playerIds"]
-
-    # League-wide ixG/60 used by _split_off_def_gar — derived from my own xGAR
-    # totals (ixG per player from the self-generated CSV) divided by their
-    # 5on5 ice time. Cap qualifying pool at 200 min 5v5 TOI as before.
-    skaters_5on5["icetime_num"] = pd.to_numeric(skaters_5on5["icetime"], errors="coerce").fillna(0)
-    qualified_5on5 = skaters_5on5[skaters_5on5["icetime_num"] >= 200 * 60].copy()
-    qualified_5on5["pid_int"] = pd.to_numeric(qualified_5on5["playerId"],
-                                                errors="coerce").fillna(0).astype(int)
-    qualified_5on5["my_ixg"] = qualified_5on5["pid_int"].map(
-        lambda p: xgar_by_pid.get(p, {}).get("ixg", 0.0))
-    qualified_5on5["ixg_60"] = qualified_5on5.apply(
-        lambda r: (float(r["my_ixg"]) / (r["icetime_num"] / 3600))
-                   if r["icetime_num"] > 0 else 0, axis=1)
-    league_ixg_60 = qualified_5on5["ixg_60"].tolist()
 
     out = []
     for c in contracts:
@@ -2544,12 +2603,7 @@ def _merge_contracts_with_moneypuck(contracts: list[dict]) -> list[dict]:
             row["pp_gar"]  = None
             row["pk_gar"]  = None
         else:
-            # Skater GAR = composite_war (z-blend of RAPM + individual +
-            # relative + playmaking + PP + PK); xGAR = self-generated from xG
-            # model predictions on individual shots. Both keyed by player_id.
-            my_comp = composite_by_pid.get(pid) if pid else None
-            my_xgar = xgar_by_pid.get(pid) if pid else None
-
+            # Skater GAR (2025-26 composite) is hidden; xGAR is the display-season value.
             # Need MP "all" row for GP + total ice time facts
             mp_gp = 0
             mp_toi_min = 0
@@ -2559,45 +2613,17 @@ def _merge_contracts_with_moneypuck(contracts: list[dict]) -> list[dict]:
                     s_all = s_all.iloc[0]
                 mp_gp = int(s_all["games_played"])
                 mp_toi_min = round(float(s_all["icetime"]) / 60, 0)
-            # 5v5 ixG/60 — from my xGAR table (sum of my model's xG) ÷ 5v5 TOI
-            ixg_60 = 0
-            if norm in skaters_5on5_idx.index:
-                s5 = skaters_5on5_idx.loc[norm]
-                if isinstance(s5, pd.DataFrame):
-                    s5 = s5.iloc[0]
-                icetime_5 = float(s5.get("icetime", 0))
-                my_ixg = float(my_xgar["ixg"]) if my_xgar else 0.0
-                ixg_60 = (my_ixg / (icetime_5 / 3600)) if icetime_5 > 0 else 0
-
-            if my_comp is not None:
-                # TEMP STOPGAP: GAR x12 (undo WAR_UNIT 0.5, times 6 goals per win), to be replaced by the composite rebuild
-                row["gar"] = round(float(my_comp["composite_war"]) * 12, 2)
-                row["games"] = mp_gp
-                row["toi_min"] = mp_toi_min
-                row["matched"] = True
-            else:
-                row["gar"] = None
-                row["games"] = mp_gp
-                row["toi_min"] = mp_toi_min
-                row["matched"] = False
+            row["gar"] = None
+            row["games"] = mp_gp
+            row["toi_min"] = mp_toi_min
+            row["matched"] = norm in skaters_all_idx.index
             # REBUILD: displayed xGAR uses the v2-ixG recompute (same formula).
             _xgar_v2 = _load_xgar_v2().get(pid) if pid else None
             row["xgar"] = round(float(_xgar_v2), 2) if _xgar_v2 is not None else None
 
-            if row["gar"] is not None:
-                off_g, def_g = _split_off_def_gar(row["gar"], c["position"],
-                                                    ixg_60, league_ixg_60)
-                row["off_gar"] = off_g
-                row["def_gar"] = def_g
-            else:
-                row["off_gar"] = None
-                row["def_gar"] = None
-
-            # REBUILD HIDDEN: pp_gar / pk_gar are composite-derived (DERIVED, not
-            # rebuilt). Emit None so they do not display; the special-teams RAPM
-            # rebuild (rapm_st_2025_26.csv) is the intended replacement. Index
-            # builder (_build_pp_pk_gar_index) retained for restore.
-            ppk = pp_pk_index_by_pid.get(pid) or {} if pid else {}
+            # GAR off/def split and PP/PK GAR are composite-derived: hidden.
+            row["off_gar"] = None
+            row["def_gar"] = None
             row["pp_gar"] = None
             row["pk_gar"] = None
 
@@ -2617,22 +2643,11 @@ def _merge_contracts_with_moneypuck(contracts: list[dict]) -> list[dict]:
         else:
             row["def_gar_per_million"] = None
 
-        # Sustainability Score = GAR - xGAR
-        if row.get("gar") is not None and row.get("xgar") is not None:
-            row["sustainability_score"] = round(row["gar"] - row["xgar"], 2)
-        else:
-            row["sustainability_score"] = None
-
-        # Surplus Value = (GAR * MARKET_VALUE_PER_GAR) - cap_hit
-        # For goalies, GSAX scaled differently — use a goalie-tuned multiplier
-        if row.get("gar") is not None:
-            multiplier = 0.45 if c["position"] == "G" else MARKET_VALUE_PER_GAR  # GSAX → $0.45M per save
-            expected_market = row["gar"] * multiplier
-            row["expected_market_value"] = round(expected_market, 2)
-            row["surplus_value"] = round(expected_market - cap_hit, 2)
-        else:
-            row["expected_market_value"] = None
-            row["surplus_value"] = None
+        # Sustainability Score (GAR - xGAR) would mix seasons; surplus value is
+        # built on GAR. Both hidden until the composite is rebuilt.
+        row["sustainability_score"] = None
+        row["expected_market_value"] = None
+        row["surplus_value"] = None
 
         # Age-curve flag (three tiers driving the Age column badge):
         #   pre_peak  → under 25 (rising on the public aging curve)
@@ -2648,17 +2663,9 @@ def _merge_contracts_with_moneypuck(contracts: list[dict]) -> list[dict]:
         else:
             row["age_flag"] = None
 
-        # Year-3 projection (for Aging Contracts view)
-        if row.get("gar") is not None and age is not None and not row["is_goalie"]:
-            row["projected_gar_y3"] = _age_curve_projection(row["gar"], c["position"], age, 3)
-            if row["projected_gar_y3"] is not None and cap_hit > 0:
-                expected_y3 = row["projected_gar_y3"] * MARKET_VALUE_PER_GAR
-                row["projected_surplus_y3"] = round(expected_y3 - cap_hit, 2)
-            else:
-                row["projected_surplus_y3"] = None
-        else:
-            row["projected_gar_y3"] = None
-            row["projected_surplus_y3"] = None
+        # Year-3 projection is built on GAR: hidden.
+        row["projected_gar_y3"] = None
+        row["projected_surplus_y3"] = None
 
         out.append(row)
     return out
@@ -2704,7 +2711,9 @@ def api_contract_values():
                     "games": 0, "toi_min": 0, "matched": False, "gar_per_million": None,
                 })
 
-        return {"source": source, "meta": meta, "players": merged}
+        return {"source": source, "meta": meta, "players": merged, "season": DISPLAY_SEASON,
+                "note": ("Skater GAR, surplus value and projections are hidden until the "
+                         f"composite is rebuilt for {DISPLAY_SEASON_LABEL}.")}
 
     try:
         return jsonify(cached("contract_values", _fetch))
@@ -2757,16 +2766,18 @@ def api_team_cap_efficiency():
 
         rows = []
         for t, e in teams.items():
-            avg_per_dollar = round(e["total_gar"] / e["total_cap"], 2) if e["total_cap"] > 0 else 0
             rows.append({
                 **e,
                 "total_cap": round(e["total_cap"], 2),
-                "total_gar": round(e["total_gar"], 2),
-                "total_surplus": round(e["total_surplus"], 2),
-                "avg_gar_per_dollar": avg_per_dollar,
+                # GAR and surplus value are hidden (2025-26 composite values).
+                "total_gar": None,
+                "total_surplus": None,
+                "avg_gar_per_dollar": None,
             })
-        rows.sort(key=lambda r: r["total_surplus"], reverse=True)
-        return {"teams": rows, "note": "Aggregated only over contracts in the curated dataset (~70 highest cap hits + bargains)."}
+        rows.sort(key=lambda r: r["total_cap"], reverse=True)
+        return {"teams": rows,
+                "note": ("Aggregated only over contracts in the curated dataset (~70 highest cap hits + bargains). "
+                         f"GAR and surplus value are hidden until the composite is rebuilt for {DISPLAY_SEASON_LABEL}.")}
 
     return jsonify(cached_ttl("team_cap_efficiency", 21600, _fetch))
 
@@ -2886,15 +2897,12 @@ def _moneypuck_skater_row(name: str) -> dict | None:
     elif not row_5.empty:
         pid = int(row_5.iloc[0].get("playerId", 0)) or None
 
-    my_comp = _load_composite_war().get(pid) if pid else None
-    my_xgar = _load_skater_xgar().get(pid) if pid else None   # legacy: xGAR
-    my_xg_v2 = _load_skater_xg_v2().get(pid) if pid else None  # REBUILD: ixG
+    my_xg_v2 = _load_skater_xg_v2().get(pid) if pid else None  # display-season v2 ixG
 
     out: dict = {}
     if not row_all.empty:
         r = row_all.iloc[0]
-        # TEMP STOPGAP: GAR x12 (undo WAR_UNIT 0.5, times 6 goals per win), to be replaced by the composite rebuild
-        out["gar"] = round(float(my_comp["composite_war"]) * 12, 2) if my_comp else None
+        out["gar"] = None   # GAR (2025-26 composite) hidden
         out["games"] = int(r.get("games_played", 0))
         out["icf"] = int(r.get("I_F_shotAttempts", 0)) if "I_F_shotAttempts" in r else None
         out["iff"] = int(r.get("I_F_unblockedShotAttempts", 0)) if "I_F_unblockedShotAttempts" in r else None
@@ -2903,6 +2911,14 @@ def _moneypuck_skater_row(name: str) -> dict | None:
         out["icf_60"] = round(out["icf"] / (float(r.get("icetime", 1)) / 3600), 2) if out.get("icf") and r.get("icetime", 0) > 0 else None
         out["ixg_60"] = round(out["ixg"] / (float(r.get("icetime", 1)) / 3600), 2) if out.get("ixg") and r.get("icetime", 0) > 0 else None
         out["icetime_min"] = round(float(r.get("icetime", 0)) / 60, 0)
+        # TOI per game (all situations) from the MoneyPuck row, as "MM:SS".
+        _gp = int(r.get("games_played", 0) or 0)
+        _ice = float(r.get("icetime", 0) or 0)
+        if _gp > 0 and _ice > 0:
+            _sec = int(round(_ice / _gp))
+            out["toi_per_game"] = f"{_sec // 60}:{_sec % 60:02d}"
+        else:
+            out["toi_per_game"] = None
     if not row_5.empty:
         r5 = row_5.iloc[0]
         # REBUILD: displayed xGAR uses the v2-ixG recompute (same formula).
@@ -2924,9 +2940,9 @@ def _moneypuck_skater_row(name: str) -> dict | None:
         if on_corsi_for + on_corsi_ag > 0:
             out["onice_cf_pct"] = round(on_corsi_for / (on_corsi_for + on_corsi_ag) * 100, 1)
         # Zone start %
-        oz = float(r5.get("I_F_offZoneStart", 0)) if "I_F_offZoneStart" in r5 else 0
-        dz = float(r5.get("I_F_defZoneStart", 0)) if "I_F_defZoneStart" in r5 else 0
-        nz = float(r5.get("I_F_neuZoneStart", 0)) if "I_F_neuZoneStart" in r5 else 0
+        oz = float(r5.get("I_F_oZoneShiftStarts", 0)) if "I_F_oZoneShiftStarts" in r5 else 0
+        dz = float(r5.get("I_F_dZoneShiftStarts", 0)) if "I_F_dZoneShiftStarts" in r5 else 0
+        nz = float(r5.get("I_F_neutralZoneShiftStarts", 0)) if "I_F_neutralZoneShiftStarts" in r5 else 0
         if oz + dz > 0:
             out["zone_start_pct"] = round(oz / (oz + dz) * 100, 1)
         out["position"] = r5.get("position", "")
@@ -2946,17 +2962,16 @@ def _moneypuck_goalie_row(name: str) -> dict | None:
     shots = float(r.get("ongoal", 0))
     goals = float(r.get("goals", 0))
     icetime = float(r.get("icetime", 0))
-    # REBUILD: goalie-detail GSAX from the recentered SOG model (by player_id);
-    # MoneyPuck xGoals-goals only as a fallback when the goalie isn't in my file.
+    # Goalie-detail GSAX from the recentered SOG model (by player_id). No
+    # MoneyPuck fallback (validation-only): null when the goalie isn't in my file.
     pid = int(r.get("playerId", 0)) or None
     my_g = _load_goalie_gsax().get(pid) if pid else None
-    gsax = float(my_g["gsax"]) if my_g else (float(r.get("xGoals", 0)) - goals)
+    gsax = float(my_g["gsax"]) if my_g else None
     out = {
         "team": r.get("team", ""),
         "games": int(r.get("games_played", 0)),
-        "gsax": round(gsax, 2),
-        "gsax_60": round(float(my_g["gsax_60"]), 3) if my_g and my_g.get("gsax_60") is not None
-                   else (round(gsax / (icetime / 3600), 3) if icetime > 0 else None),
+        "gsax": round(gsax, 2) if gsax is not None else None,
+        "gsax_60": round(float(my_g["gsax_60"]), 3) if my_g and my_g.get("gsax_60") is not None else None,
         "sv_pct": round((shots - goals) / shots * 100, 2) if shots > 0 else None,
     }
     if my_g:   # REBUILD: 5v5 / PK splits + expected save % for the detail view
@@ -3169,6 +3184,11 @@ def api_player_profile(player_id: int):
                 })
             last5.append(row)
 
+        # Skater TOI per game: the NHL landing payload has no avgToi, so use the
+        # MoneyPuck row's all-situations TOI per game.
+        if not is_goalie and isinstance(current_season_stats, dict):
+            current_season_stats["toi_per_game"] = (advanced or {}).get("toi_per_game")
+
         return {
             "bio": bio,
             "current_season": current_season_stats,
@@ -3245,7 +3265,8 @@ def api_player_shot_chart(player_id: int):
 
 @app.route("/api/player/<int:player_id>/similar")
 def api_player_similar(player_id: int):
-    """Find 3-5 players similar by GAR proxy, position, age."""
+    """Find up to 5 players in the same position group with similar zone-start
+    usage. GAR is no longer an input (2025-26 composite value, hidden)."""
     def _fetch():
         landing = _player_landing(player_id)
         if not landing:
@@ -3269,9 +3290,7 @@ def api_player_similar(player_id: int):
             except Exception:
                 pass
 
-        # Self GAR
         self_row = _moneypuck_skater_row(full) or {}
-        gar_self = self_row.get("gar")
         ozs_self = self_row.get("zone_start_pct")
 
         # Score every other skater
@@ -3286,36 +3305,29 @@ def api_player_similar(player_id: int):
         df_all["norm"] = df_all["name"].apply(_norm_name)
         df_all = df_all[df_all["norm"] != norm_self]
 
-        # Roster age data: use draft year as cheap proxy via NHL roster lookup is too expensive;
-        # fall back to GAR + zone-start similarity only.
-        comp_lookup = _load_composite_war()
+        # Similarity = zone-start usage only (GAR removed).
         rows = []
         for _, r in df_all.iterrows():
-            pid_other = int(r.get("playerId", 0))
-            # TEMP STOPGAP: GAR x12 (undo WAR_UNIT 0.5, times 6 goals per win), to be replaced by the composite rebuild
-            # (uniform scaling of both sides of the similarity score leaves the ranking unchanged)
-            gar_other = float(comp_lookup.get(pid_other, {}).get("composite_war", 0.0)) * 12
             score = 0.0
-            if gar_self is not None:
-                score += abs(gar_other - gar_self)
             n = r["norm"]
             ozs_other = None
             if n in df_5_idx.index:
                 r5 = df_5_idx.loc[n]
                 if isinstance(r5, pd.DataFrame):
                     r5 = r5.iloc[0]
-                oz = float(r5.get("I_F_offZoneStart", 0))
-                dz = float(r5.get("I_F_defZoneStart", 0))
+                oz = float(r5.get("I_F_oZoneShiftStarts", 0))
+                dz = float(r5.get("I_F_dZoneShiftStarts", 0))
                 if oz + dz > 0:
                     ozs_other = oz / (oz + dz) * 100
-            if ozs_self is not None and ozs_other is not None:
-                score += abs(ozs_other - ozs_self) / 5.0  # weight zone-start lower
+            if ozs_self is None or ozs_other is None:
+                continue
+            score += abs(ozs_other - ozs_self)
 
             rows.append({
                 "name": r["name"],
                 "team": r["team"],
                 "position": r["position"],
-                "gar": round(gar_other, 2),
+                "zone_start_pct": round(ozs_other, 1),
                 "games": int(r.get("games_played", 0)),
                 "score": score,
             })
@@ -3325,7 +3337,8 @@ def api_player_similar(player_id: int):
         rows = [r for r in rows if r["games"] >= 20][:5]
 
         return {
-            "self": {"name": full, "position": position, "gar": gar_self, "age": age_self},
+            "self": {"name": full, "position": position, "zone_start_pct": ozs_self, "age": age_self},
+            "basis": "zone-start usage, same position group",
             "similar": rows,
         }
 
@@ -3389,10 +3402,7 @@ def _build_skater_full_row(r_all, r_5, r_pp=None, r_pk=None, plus_minus_by_pid=N
     pid = int(r_all.get("playerId", 0))
 
     # Self-generated analytical lookups (cached per request batch)
-    composite = _load_composite_war().get(pid)
-    my_xgar   = _load_skater_xgar().get(pid)      # legacy: feeds xGAR only
-    my_xg     = _load_skater_xg_v2().get(pid)     # REBUILD: displayed ixG (v2)
-    my_gs     = _load_game_score().get(pid)
+    my_xg     = _load_skater_xg_v2().get(pid)     # display-season v2 ixG
     my_onice  = _load_onice_xgf().get(pid)
     my_qq     = _load_qoc_qot().get(pid)
 
@@ -3407,8 +3417,8 @@ def _build_skater_full_row(r_all, r_5, r_pp=None, r_pk=None, plus_minus_by_pid=N
         on_hd_for = float(r_5.get("OnIce_F_highDangerShots", 0)) if "OnIce_F_highDangerShots" in r_5 else 0
         on_hd_ag = float(r_5.get("OnIce_A_highDangerShots", 0)) if "OnIce_A_highDangerShots" in r_5 else 0
         # Zone starts
-        oz = float(r_5.get("I_F_offZoneStart", 0)) if "I_F_offZoneStart" in r_5 else 0
-        dz = float(r_5.get("I_F_defZoneStart", 0)) if "I_F_defZoneStart" in r_5 else 0
+        oz = float(r_5.get("I_F_oZoneShiftStarts", 0)) if "I_F_oZoneShiftStarts" in r_5 else 0
+        dz = float(r_5.get("I_F_dZoneShiftStarts", 0)) if "I_F_dZoneShiftStarts" in r_5 else 0
         # Individual rates. ixG comes from my self-generated xGAR table
         # (sum of per-shot predictions from my xG model on this player's
         # individual shots). Corsi/Fenwick/HD are raw shot counts.
@@ -3465,13 +3475,12 @@ def _build_skater_full_row(r_all, r_5, r_pp=None, r_pk=None, plus_minus_by_pid=N
     plus_minus = int((plus_minus_by_pid or {}).get(_pid, 0))
     pim = int(r_all.get("penalityMinutes", 0)) if "penalityMinutes" in r_all else 0
 
-    # Self-generated GAR + xGAR + Game Score (replaces the MoneyPuck proxies)
-    # TEMP STOPGAP: GAR x12 (undo WAR_UNIT 0.5, times 6 goals per win), to be replaced by the composite rebuild
-    gar = round(float(composite["composite_war"]) * 12, 2) if composite else None
-    # REBUILD: displayed xGAR uses the v2-ixG recompute (same formula).
+    # GAR and Game Score are 2025-26 composite values: hidden (None) so they never
+    # sit beside display-season stats. xGAR is the display-season v2 recompute.
+    gar = None
     _xgar_v2 = _load_xgar_v2().get(pid) if pid else None
     xgar = round(float(_xgar_v2), 2) if _xgar_v2 is not None else None
-    game_score = round(float(my_gs["game_score"]), 2) if my_gs else 0.0
+    game_score = None
     toi_per_game_sec = _safe_div(icetime_all, games)
 
     # PP (5on4) counts. Per-game ice time uses the player's all-situation GP
@@ -3543,7 +3552,7 @@ def _build_skater_full_row(r_all, r_5, r_pp=None, r_pk=None, plus_minus_by_pid=N
         # Usage
         "zone_start_pct": round(zone_start_pct, 2),
         # QoC / QoT — REBUILD: 5v5, opponents'/teammates' 5v5 RAPM xG/60; headline
-        # is the within-position percentile. See model/build_qoc_qot_2025_26.py.
+        # is the within-position percentile. See model/season_chain.py.
         "qoc": round(float(my_qq["qoc"]), 3) if my_qq and my_qq.get("qoc") is not None else None,
         "qot": round(float(my_qq["qot"]), 3) if my_qq and my_qq.get("qot") is not None else None,
         "qoc_pctile": round(float(my_qq["qoc_pctile"]), 1) if my_qq and my_qq.get("qoc_pctile") is not None else None,
@@ -3590,7 +3599,17 @@ def api_players_full():
     """Full skater dataset from MoneyPuck — every player with all displayed stats.
     Optional ?min_toi_min=200 filter."""
     min_toi_min = int(request.args.get("min_toi_min", 0))
+    data = _players_full_data()
+    if min_toi_min > 0:
+        filtered = [p for p in data["players"] if p["toi_min"] >= min_toi_min]
+        return jsonify({**data, "players": filtered, "min_toi_min": min_toi_min})
+    return jsonify(data)
 
+
+def _players_full_data() -> dict:
+    """Every skater row with all displayed stats, including the relative
+    metrics (Rel CF%, Rel xGF%). Shared by /api/players-full and
+    /api/player/<id>/rankings so both rank the same numbers. 1h cache."""
     def _fetch():
         df = _mp_skaters()
         df_all = df[df["situation"] == "all"].copy()
@@ -3625,13 +3644,10 @@ def api_players_full():
 
         rows = _compute_relative_metrics(rows)
         return {"source": "self_generated_analytics+moneypuck_counts",
-                "season": current_season(), "players": rows}
+                "season": DISPLAY_SEASON, "season_label": DISPLAY_SEASON_LABEL,
+                "data_through": _season_meta().get("data_through"), "players": rows}
 
-    data = cached_ttl("players_full", 3600, _fetch)
-    if min_toi_min > 0:
-        filtered = [p for p in data["players"] if p["toi_min"] >= min_toi_min]
-        return jsonify({**data, "players": filtered, "min_toi_min": min_toi_min})
-    return jsonify(data)
+    return cached_ttl("players_full", 3600, _fetch)
 
 
 @app.route("/api/goalies-full")
@@ -3661,7 +3677,9 @@ def api_goalies_full():
             icetime = float(r.get("icetime", 0))
             # Self-generated GSAX (xG against from my model − actual goals)
             my_g = my_gsax.get(pid)
-            gsax = float(my_g["gsax"]) if my_g else (float(r.get("xGoals", 0)) - goals)
+            # Own model only (MoneyPuck analytics are validation-only): null if missing.
+            gsax = float(my_g["gsax"]) if my_g else None
+            gsax_60 = my_g.get("gsax_60") if my_g else None   # model's own TOI denominator
             hd_s = float(r.get("highDangerShots", 0))
             hd_g = float(r.get("highDangerGoals", 0))
             md_s = float(r.get("mediumDangerShots", 0))
@@ -3673,8 +3691,8 @@ def api_goalies_full():
                 "position": "G",
                 "gp": int(r.get("games_played", 0)),
                 "toi_min": round(icetime / 60),
-                "gsax": round(gsax, 2),
-                "gsax_60": round(gsax / (icetime / 3600), 3) if icetime > 0 else 0,
+                "gsax": round(gsax, 2) if gsax is not None else None,
+                "gsax_60": round(float(gsax_60), 3) if gsax_60 is not None else None,
                 "sv_pct": round((shots - goals) / shots * 100, 2) if shots > 0 else 0,
                 "hdsv_pct": round((hd_s - hd_g) / hd_s * 100, 2) if hd_s > 0 else 0,
                 "mdsv_pct": round((md_s - md_g) / md_s * 100, 2) if md_s > 0 else 0,
@@ -3682,7 +3700,8 @@ def api_goalies_full():
                 "team_logo": f"https://assets.nhle.com/logos/nhl/svg/{r.get('team', '')}_light.svg",
             })
         return {"source": "self_generated_gsax+moneypuck_counts",
-                "season": current_season(), "goalies": rows}
+                "season": DISPLAY_SEASON, "season_label": DISPLAY_SEASON_LABEL,
+                "data_through": _season_meta().get("data_through"), "goalies": rows}
 
     data = cached_ttl("goalies_full", 3600, _fetch)
     if min_games > 0:
@@ -3712,18 +3731,19 @@ def api_player_rankings(player_id: int):
             df_all["ongoal"] = pd.to_numeric(df_all["ongoal"], errors="coerce").fillna(0)
             # Self-generated GSAX overrides MoneyPuck xG when available
             my_gsax = _load_goalie_gsax()
-            df_all["gsax"] = df_all.apply(
-                lambda r: float(my_gsax[int(r["playerId"])]["gsax"])
-                          if int(r["playerId"]) in my_gsax
-                          else float(r["xGoals"] - r["goals"]), axis=1)
-            df_all["sv_pct"] = ((df_all["ongoal"] - df_all["goals"]) / df_all["ongoal"].replace(0, 1)) * 100
+            # Own GSAX only (MoneyPuck analytics are validation-only); null if missing.
+            df_all["gsax"] = df_all["playerId"].map(
+                lambda p: float(my_gsax[int(p)]["gsax"]) if int(p) in my_gsax else None)
+            df_all["sv_pct"] = ((df_all["ongoal"] - df_all["goals"]) / df_all["ongoal"].where(df_all["ongoal"] > 0)) * 100
 
             rankings = []
             for stat_key, label, asc in [
                 ("gsax", "GSAX", False),
                 ("sv_pct", "SV%", False),
             ]:
-                ranked = df_all.sort_values(stat_key, ascending=asc).reset_index(drop=True)
+                # Null values are left out of the pool; none -> no rank.
+                ranked = (df_all[pd.to_numeric(df_all[stat_key], errors="coerce").notna()]
+                          .sort_values(stat_key, ascending=asc).reset_index(drop=True))
                 row = ranked[ranked["playerId"] == player_id]
                 if not row.empty:
                     rank = int(row.index[0]) + 1
@@ -3737,27 +3757,8 @@ def api_player_rankings(player_id: int):
                     })
             return {"player_id": player_id, "rankings": rankings}
 
-        # Skater rankings — pull bulk skater data and compute ranks for key stats
-        full = cached_ttl("players_full", 3600, lambda: api_players_full().get_json())
-        # api_players_full returns wrapped Response; safer to compute fresh:
-        df = _mp_skaters()
-        df_all = df[df["situation"] == "all"].copy()
-        df_5 = df[df["situation"] == "5on5"].copy()
-        df_5_idx = df_5.set_index(df_5["playerId"].astype(int))
-
-        pm_by_pid = cached(
-            "nhl_plus_minus_by_pid",
-            lambda: _nhl_plus_minus_by_pid(df_all["team"].dropna().unique().tolist()),
-        )
-
-        rows = []
-        for _, r_all in df_all.iterrows():
-            pid = int(r_all.get("playerId", 0))
-            r_5 = df_5_idx.loc[pid] if pid in df_5_idx.index else None
-            if isinstance(r_5, pd.DataFrame):
-                r_5 = r_5.iloc[0]
-            rows.append(_build_skater_full_row(r_all, r_5,
-                                                plus_minus_by_pid=pm_by_pid))
+        # Skater rankings — the same rows /api/players-full serves (incl. Rel CF%).
+        rows = _players_full_data()["players"]
 
         # Filter out tiny-sample players for ranking purposes
         qualified = [r for r in rows if r["toi_min"] >= 200]
@@ -3767,7 +3768,10 @@ def api_player_rankings(player_id: int):
         pos_label = "forwards" if position in {"C", "L", "R"} else "defensemen"
 
         def _rank(rows_list, key, scope_label, descending=True):
-            ranked = sorted(rows_list, key=lambda r: r.get(key, 0) or 0, reverse=descending)
+            # Players with a null value are left out (not treated as 0); no rank
+            # is returned when the player's own value is null.
+            pool = [r for r in rows_list if r.get(key) is not None]
+            ranked = sorted(pool, key=lambda r: r[key], reverse=descending)
             for i, r in enumerate(ranked, start=1):
                 if r["playerId"] == player_id:
                     return {"rank": i, "total": len(ranked), "value": r.get(key), "scope": scope_label}
@@ -3778,11 +3782,10 @@ def api_player_rankings(player_id: int):
             ("points", "Points", "skaters", True),
             ("goals", "Goals", "skaters", True),
             ("assists", "Assists", "skaters", True),
-            ("gar", "GAR", "skaters", True),
             ("xgar", "xGAR", "skaters", True),
             ("xgf_pct", "xGF%", pos_label, True),
             ("hdcf_pct", "HDCF%", pos_label, True),
-            ("ixg_60", "ixG/60", pos_label, True),
+            ("ixg_60", "ixG/60 (5v5)", pos_label, True),
             ("rel_cf_pct", "Rel CF%", pos_label, True),
         ]
 
@@ -3804,7 +3807,7 @@ XG_MODEL_PATH = os.path.join(os.path.dirname(__file__), "model", "xg_model.pkl")
 XG_META_PATH = os.path.join(os.path.dirname(__file__), "model", "xg_model_meta.json")
 
 
-# RAPM endpoint serves the SINGLE-SEASON 25-26 build for the Players section.
+# RAPM endpoint serves the DISPLAY_SEASON build for the Players section.
 # The multi-season `rapm_results.csv` is unchanged and is still consumed by
 # the simulation composite (build_composite_sim.py).
 RAPM_CSV_PATH = os.path.join(os.path.dirname(__file__), "model", "rapm_single_season.csv")
@@ -3813,16 +3816,16 @@ RAPM_META_PATH = os.path.join(os.path.dirname(__file__), "model", "rapm_single_s
 
 @app.route("/api/rapm-leaders")
 def api_rapm_leaders():
-    """REBUILD: 5v5 RAPM (ridge shrinking toward the 2024-25 estimate, kappa chosen
-    by an out-of-sample test) joined with special-teams RAPM, from
-    model/rapm_display_2025_26.csv. Units are xG/60; defense positive = suppresses
-    xGA. Old rapm_single_season.csv (and its shrunk_*/ms_* columns) is no longer
-    served. 24h cache."""
+    """5v5 RAPM for the display season (plain ridge, no prior season; lambda by
+    game-grouped CV) joined with power-play RAPM, from model/rapm_display_<season>.csv.
+    Units are xG/60; defense positive = suppresses xGA. No rank numbers and no PK
+    defense in the response (PK stays in the CSV). Every response carries the
+    Early sample context. 24h cache."""
     def _fetch():
         if not os.path.exists(RAPM_DISPLAY_PATH):
             return {"trained": False,
                     "message": "5v5 RAPM display table missing. Run: "
-                               "python3 model/build_display_tables_2025_26.py"}
+                               "python3 model/refresh_2026_27.py --through <date>"}
         try:
             df = pd.read_csv(RAPM_DISPLAY_PATH)
         except Exception as e:
@@ -3845,25 +3848,28 @@ def api_rapm_leaders():
                     "defensive_rapm": _f(r["defense"]),
                     "total_impact": _f(r["total_impact"]),
                     "toi_minutes": _f(r["toi_min_5v5"]),
-                    "rank": int(r["rank_total"]) if pd.notna(r["rank_total"]) else None,
-                    # special teams (PK is low-confidence; see report)
+                    "toi_5v5_minutes": _f(r["toi_min_5v5"]),
+                    # power-play RAPM (Early sample). PK defense is hidden.
                     "pp_offense": _f(r["pp_offense"]),
                     "pp_toi_minutes": _f(r["pp_toi_min"]),
-                    "pk_defense": _f(r["pk_defense"]),
-                    "pk_toi_minutes": _f(r["pk_toi_min"]),
-                    "pk_low_confidence": True,
                 })
             return out
 
         dft = df.sort_values("total", ascending=False)
+        floor_min = _rank_floor_min()
+        q = df[df["toi_min_5v5"] >= floor_min]   # top lists: stored 5v5-minute floor
         return {
             "trained": True,
+            "season": DISPLAY_SEASON,
+            "min_toi_min": round(floor_min),
             "n_players": int(len(df)),
-            "method": "5v5 RAPM on xG v2, ridge shrunk toward 2024-25 (kappa=0.75); "
-                      "special-teams RAPM joined; xG/60 units",
-            "top_total": _to_records(dft.head(25)),
-            "top_offensive": _to_records(df.sort_values("offense", ascending=False).head(25)),
-            "top_defensive": _to_records(df.sort_values("defense", ascending=False).head(25)),
+            "method": (f"5v5 RAPM on xG v2, {DISPLAY_SEASON_LABEL} games only, plain ridge with no prior "
+                       "season (values pulled toward league average when ice time is low); "
+                       "power-play RAPM joined; xG/60 units"),
+            **_rapm_context(),
+            "top_total": _to_records(q.sort_values("total", ascending=False).head(25)),
+            "top_offensive": _to_records(q.sort_values("offense", ascending=False).head(25)),
+            "top_defensive": _to_records(q.sort_values("defense", ascending=False).head(25)),
             "full_dataset": _to_records(dft),
         }
 
@@ -3875,13 +3881,15 @@ RAPM_BAYES_META_PATH = os.path.join(os.path.dirname(__file__), "model", "rapm_ba
 
 
 # REBUILD HIDDEN: the Bayesian RAPM view is superseded by the 5v5 RAPM rebuild
-# (/api/rapm-leaders serves rapm_display_2025_26.csv, kappa-shrunk). The frontend
+# (/api/rapm-leaders serves rapm_display_<season>.csv). The frontend
 # no longer calls this endpoint; the route is retained (not deleted) for restore.
 @app.route("/api/rapm-bayesian-leaders")
 def api_rapm_bayesian_leaders():
-    """Return top 25 by total Bayesian (prior-informed) RAPM. Experimental
-    parallel model — not wired into the composite rating. 24h cache."""
-    def _fetch():
+    """Disabled (410): past-season Bayesian RAPM; the frontend does not call it."""
+    return jsonify({"gone": True,
+                    "message": "Bayesian RAPM is retired. Use /api/rapm-leaders."}), 410
+
+    def _fetch():  # retained for restore; unreachable
         if not os.path.exists(RAPM_BAYES_CSV_PATH):
             return {
                 "trained": False,

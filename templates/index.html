@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hockey Intelligence Hub</title>
+  <link rel="icon" href="data:," />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Saira:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -174,7 +175,7 @@
            ZONE 3 — Playoff Bracket
            ========================= -->
       <section class="section mb-zone zone-bracket" id="bracket-section">
-        <h2 class="section-title">{{ season_label }} Stanley Cup Playoffs</h2>
+        <h2 class="section-title">{% if season_state in ('preseason', 'regular') %}If the playoffs started today{% else %}{{ season_label }} Stanley Cup Playoffs{% endif %}</h2>
         <div class="section-body">
           <div class="spinner" id="bracket-spinner"></div>
           <div id="bracket-content" class="bracket" hidden></div>
@@ -194,6 +195,7 @@
          NHL — Other sub-pages
          ===================================================== -->
     <section class="page-view" data-view="nhl/players" hidden>
+      <p class="analytics-through" data-analytics-through>{{ analytics_meta.through_label }} &middot; {{ analytics_meta.season_label }} regular season</p>
 
       <!-- Page-level position filter (applies to all leaderboards on this page) -->
       <div class="player-pos-filter" id="player-pos-filter">
@@ -222,7 +224,7 @@
         <header class="cv-header">
           <h2 class="cv-title">Players Overview</h2>
           <p class="cv-subtitle">Snapshot of league leaders across every major stat. Click any card to dive deeper.</p>
-          <p class="cv-subtitle muted" style="font-size: 0.82rem; opacity: 0.7;">Stats reflect 2025-26 regular season only. The Simulator uses multi-season talent estimates.</p>
+          <p class="cv-subtitle muted" style="font-size: 0.82rem; opacity: 0.7;">Stats reflect {{ analytics_meta.season_label }} regular season only.</p>
         </header>
         <div class="spinner" id="overview-spinner"></div>
         <div class="overview-grid" id="overview-grid" hidden></div>
@@ -234,7 +236,7 @@
         <header class="cv-header">
           <h2 class="cv-title">Leaderboards</h2>
           <p class="cv-subtitle">Pick any stat to rank every NHL player. Filter, sort, and search.</p>
-          <p class="cv-subtitle muted" style="font-size: 0.82rem; opacity: 0.7;">Stats reflect 2025-26 regular season only. The Simulator uses multi-season talent estimates.</p>
+          <p class="cv-subtitle muted" style="font-size: 0.82rem; opacity: 0.7;">Stats reflect {{ analytics_meta.season_label }} regular season only.</p>
         </header>
 
         <!-- Pill selector groups -->
@@ -518,7 +520,7 @@
       <div class="players-tab-panel" data-ptab="compare" hidden>
         <header class="cv-header">
           <h2 class="cv-title">Compare Players</h2>
-          <p class="cv-subtitle">Side-by-side player comparisons across traditional stats, advanced metrics, shot location, and contract value.</p>
+          <p class="cv-subtitle">Side-by-side player comparisons across traditional stats, advanced metrics, and shot location.</p>
         </header>
 
         <!-- Compare templates -->
@@ -526,7 +528,7 @@
           <label class="cv-filter-label" for="compare-template">Template</label>
           <select id="compare-template" class="cv-select">
             <option value="all">All metrics (default)</option>
-            <option value="contract">Compare by Contract Value</option>
+            <!-- Hidden: contract value is built on GAR (2025-26 composite). -->
             <option value="defense">Compare by Defensive Impact</option>
             <option value="offense">Compare by Offensive Production</option>
             <option value="playoff">Compare by Playoff Performance</option>
@@ -581,6 +583,7 @@
 
     <!-- ===== NHL → Teams ===== -->
     <section class="page-view" data-view="nhl/teams" hidden>
+      <p class="analytics-through" data-analytics-through>{{ analytics_meta.through_label }} &middot; {{ analytics_meta.season_label }} regular season</p>
 
       <!-- Standings -->
       <section class="section" id="standings-section">
@@ -595,7 +598,7 @@
       <!-- Existing Team Analytics section (moved from Morning Brief) -->
       <section class="section" id="team-analytics-section">
         <h2 class="section-title">Team Analytics — 5v5</h2>
-        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">All 32 teams ranked by 5v5 possession-quality. xGF% is computed by my own xG model applied to every 25-26 shot; CF% rewards volume, HDCF% rewards inner-slot chances.</p>
+        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">All 32 teams ranked by 5v5 possession-quality. xGF% is computed by my own xG model applied to every {{ analytics_meta.season_label }} shot (empty-net shots excluded); CF% rewards volume, HDCF% rewards inner-slot chances.</p>
         <div class="section-body">
           <div class="spinner" id="team-spinner"></div>
           <div id="team-content" hidden>
@@ -647,6 +650,7 @@
 
     <!-- ===== NHL → Goalies ===== -->
     <section class="page-view" data-view="nhl/goalies" hidden>
+      <p class="analytics-through" data-analytics-through>{{ analytics_meta.through_label }} &middot; {{ analytics_meta.season_label }} regular season</p>
 
       <!-- Existing GSAX leaderboard section (moved from Morning Brief) -->
       <section class="section" id="goalie-section">
@@ -683,12 +687,18 @@
     </section>
 
     <!-- ===== NHL → Playoffs ===== -->
+    {% set pre_playoffs = season_state in ('preseason', 'regular') %}
     <section class="page-view" data-view="nhl/playoffs" hidden>
 
       <!-- Full-page playoff bracket -->
       <section class="section" id="playoffs-bracket-section">
+        {% if pre_playoffs %}
+        <h2 class="section-title">If the playoffs started today</h2>
+        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Projected {{ season_label }} first-round matchups from the current standings. The playoffs have not started; matchups change as the standings move. Eastern Conference on the left, Western on the right.</p>
+        {% else %}
         <h2 class="section-title">{{ season_label }} Stanley Cup Playoffs</h2>
         <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Full bracket flow — Eastern Conference on the left, Western on the right, Stanley Cup Final in the middle.</p>
+        {% endif %}
         <div class="section-body">
           <div class="spinner" id="po-bracket-spinner"></div>
           <div id="po-bracket-content" class="bracket" hidden></div>
@@ -700,7 +710,11 @@
       <!-- Playoff stat leaders -->
       <section class="section" id="playoff-leaders-section">
         <h2 class="section-title">Playoff Stat Leaders</h2>
+        {% if pre_playoffs %}
+        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Playoff leaders in points, goals, assists, plus/minus, and goalie wins will appear here once the {{ season_label }} playoffs start.</p>
+        {% else %}
         <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Top performers in the current {{ season_label }} playoffs across points, goals, assists, plus/minus, and goalie wins.</p>
+        {% endif %}
         <div class="section-body">
           <div class="spinner" id="po-leaders-spinner"></div>
           <div id="po-leaders-content" class="leaders-grid" hidden></div>
@@ -713,8 +727,11 @@
 
       <!-- Series history (current-season head-to-head proxy for matchups in current round) -->
       <section class="section" id="series-history-section">
+        {% if pre_playoffs %}
+        <h2 class="section-title">Head-to-Head — Projected Matchups</h2>
+        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Head-to-head records this season for each projected first-round matchup.{% else %}
         <h2 class="section-title">Series History — Current Matchups</h2>
-        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Head-to-head records this season for each ongoing playoff series. Note: all-time playoff series history would require an external data source; what's shown here is the current-season regular + playoff record between the two teams.</p>
+        <p class="leaderboard-subtitle" style="padding: 0 1.5rem">Head-to-head records this season for each ongoing playoff series.{% endif %} Note: all-time playoff series history would require an external data source; what's shown here is the current-season regular + playoff record between the two teams.</p>
         <div class="section-body">
           <div class="spinner" id="series-history-spinner"></div>
           <div id="series-history-content" class="series-history-grid" hidden></div>
@@ -1216,6 +1233,7 @@
     <p>Hockey Intelligence Hub &mdash; Analytics: my own models &middot; Data: NHL Public API, <a href="https://moneypuck.com" target="_blank" rel="noopener">MoneyPuck</a></p>
   </footer>
 
+  <script>window.ANALYTICS_META = {{ analytics_meta|tojson }}; window.SEASON_STATE = {{ season_state|tojson }};</script>
   <script src="{{ url_for('static', filename='js/util.js') }}"></script>
   <script src="{{ url_for('static', filename='js/nav.js') }}"></script>
   <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>

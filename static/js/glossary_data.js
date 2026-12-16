@@ -3,6 +3,26 @@
    into 7 sections. Consumed by glossary.js to render cards.
    ========================================================= */
 
+// Season-dependent text is filled from the server's season meta
+// (window.ANALYTICS_META, from model/season_meta_<season>.json). The fallbacks
+// are the values as of the 2026-12-14 refresh.
+const GLOSSARY_SEASON = (function () {
+  const m = window.ANALYTICS_META || {};
+  const r = m.rapm || {};
+  const rel = r.reliability || {};
+  const two = (x, fb) => (x && x.mean != null ? Number(x.mean).toFixed(2) : fb);
+  return {
+    label: m.season_label || "2026-27",
+    total: two(rel.total, "0.35"),
+    offense: two(rel.offense, "0.39"),
+    defense: two(rel.defense, "0.22"),
+    pp: two(rel.pp_offense, "0.28"),
+    splits: rel.n_splits || 20,
+    through: rel.data_through || m.data_through || "2026-12-14",
+    note: r.note || "Built only from 2026-27 games. Single player values are noisy, especially defense, and can be far from a player's true level.",
+  };
+})();
+
 window.GLOSSARY_DATA = {
   sections: [
     {
@@ -297,7 +317,7 @@ window.GLOSSARY_DATA = {
         { tier: "Elite (MVP)", range: "≥ 15" },
       ],
       why: "The single best one-number stat for cross-positional player valuation — central to contract negotiations and trade analysis.",
-      limit: "Combines noisy components (PK impact, penalty drawing) and depends on the model's RAPM foundation — a model artifact, not a fact.",
+      limit: "Combines noisy components (PK impact, penalty drawing) and depends on the model's RAPM foundation — a model artifact, not a fact. Not shown on the dashboard this season: the current GAR is a 2025-26 composite value and has not been rebuilt.",
       related: ["xgar", "war", "rapm"],
       keywords: "gar goals above replacement war single number value",
     },
@@ -305,7 +325,7 @@ window.GLOSSARY_DATA = {
       id: "xgar", section: "value",
       name: "xGAR (Expected Goals Above Replacement)",
       def: "Individual expected goals (xG model v2) above a replacement level baseline. Offense only, goals scale.",
-      explain: "xGAR takes a player's individual expected goals from the v2 model and subtracts a replacement level baseline scaled to his ice time. Ice time, team, and position are all self generated: ice time is each skater's all situations on ice time computed from our own shift data (the validated stint file), not an external source. Replacement level is measured from this season's own data as the expected goals per 60 of fringe players (forwards outside their team's top 13 by ice time and defensemen outside the top 7), pooled by position. So xGAR is how many expected goals of offense a player created above what a readily available replacement would have created in the same minutes. It is a stopgap offense only measure on the same goals scale as GAR, now built on v2 ixG so it matches the ixG shown elsewhere. Comparing GAR to xGAR still reads as luck: GAR above xGAR means hot finishing likely to regress.",
+      explain: "xGAR takes a player's individual expected goals from the v2 model and subtracts a replacement level baseline scaled to his ice time. Ice time, team, and position are all self generated: ice time is each skater's all situations on ice time computed from our own shift data (the validated stint file), not an external source. Replacement level is measured from this season's own data as the expected goals per 60 of fringe players (forwards outside their team's top 13 by ice time and defensemen outside the top 7), pooled by position. So xGAR is how many expected goals of offense a player created above what a readily available replacement would have created in the same minutes. Empty-net shots are excluded from the ixG it is built on. It is a stopgap offense only measure on a goals scale, built on v2 ixG so it matches the ixG shown elsewhere.",
       tiers: [
         { tier: "Replacement", range: "≤ 0" },
         { tier: "Average", range: "0 – 3" },
@@ -314,7 +334,7 @@ window.GLOSSARY_DATA = {
         { tier: "Elite", range: "≥ 12" },
       ],
       why: "A clean read on offensive value that is not inflated by finishing luck, useful for buy low and sell high calls.",
-      limit: "Offense only and a stopgap. It inherits xG model noise, and on one season the GAR to xGAR gap can be partly real signal rather than pure luck. The full value rebuild will replace it.",
+      limit: "Offense only and a stopgap. It inherits xG model noise. The full value rebuild will replace it.",
       related: ["gar", "ixg", "rapm"],
       keywords: "xgar expected goals above replacement luck regression v2 ixg offense",
     },
@@ -356,7 +376,7 @@ window.GLOSSARY_DATA = {
       id: "rapm", section: "value",
       name: "RAPM (Regularized Adjusted Plus/Minus)",
       def: "Regression estimate of a player's isolated 5v5 impact on expected goals, controlling for teammates and opponents.",
-      explain: "RAPM uses ridge regression across every 5v5 stint of the 2025-26 season to estimate how much each skater adds to expected goals for and prevents against per 60, controlling for the other nine skaters on the ice, the score, and home ice. Offense is xGF/60 above average and defense is xGA/60 prevented (signed so positive is good); total is their sum. Each player is shrunk toward his 2024-25 estimate, and the strength of that shrinkage was chosen by an out of sample test (fit on one half of the season, checked on the other). Special teams RAPM is estimated separately as power play offense and penalty kill defense; the penalty kill side is low confidence because single season samples are small. Units are expected goals per 60.",
+      explain: `RAPM uses ridge regression across every 5v5 stint of the ${GLOSSARY_SEASON.label} season to estimate how much each skater adds to expected goals for and prevents against per 60, controlling for the other nine skaters on the ice, the score, and home ice. Offense is xGF/60 above average and defense is xGA/60 prevented (signed so positive is good); total is their sum. It uses ${GLOSSARY_SEASON.label} data only, with no prior season: the ridge penalty pulls every player toward league average, so values are pulled toward league average when ice time is low. The penalty strength is chosen by cross-validation that holds out whole games. Power play offense is estimated separately and shown with the same Early sample tag; penalty kill defense is not shown this season. No ranks are shown for RAPM. Units are expected goals per 60. Early sample: ${GLOSSARY_SEASON.note} Current split-half reliability (data through ${GLOSSARY_SEASON.through}, ${GLOSSARY_SEASON.splits} random splits of the season's games into two halves, skaters with at least 100 5v5 minutes in both halves): total about ${GLOSSARY_SEASON.total}, offense about ${GLOSSARY_SEASON.offense}, defense about ${GLOSSARY_SEASON.defense}, power play offense about ${GLOSSARY_SEASON.pp} (at least 30 PP minutes in each half). Reliability runs from 0 (differences between players do not repeat from one half to the other) to 1 (they repeat fully).`,
       tiers: [
         { tier: "Replacement", range: "≤ −0.20" },
         { tier: "Below avg.", range: "−0.10 to −0.20" },
@@ -365,9 +385,9 @@ window.GLOSSARY_DATA = {
         { tier: "Elite", range: "≥ +0.40" },
       ],
       why: "The cleanest public way to isolate a player's impact from their context — used to evaluate two-way play and shutdown roles.",
-      limit: "Ridge regression spreads credit across linemates, and values lean on the 2024-25 prior, so half of the year to year stability reflects the prior rather than new signal. Penalty kill RAPM in particular is low confidence on one season of data.",
+      limit: `Ridge regression spreads credit across linemates. Built only from ${GLOSSARY_SEASON.label} games, so single player values are noisy, especially defense (split-half reliability about ${GLOSSARY_SEASON.defense}), and can be far from a player's true level.`,
       related: ["qoc", "qot", "ixg", "gsax", "legacy-rebuild"],
-      keywords: "rapm regularized adjusted plus minus regression isolated impact 5v5 special teams power play penalty kill xg",
+      keywords: "rapm regularized adjusted plus minus regression isolated impact 5v5 special teams power play xg early sample reliability",
     },
     {
       id: "composite-rating", section: "value",
@@ -415,8 +435,8 @@ window.GLOSSARY_DATA = {
         { tier: "Star", range: "1.5 – 2.0" },
         { tier: "Elite", range: "≥ 2.0" },
       ],
-      why: "Fast, repeatable per-game evaluation — used as a GAR proxy in this dashboard's leaderboards.",
-      limit: "Box-score-only — misses zone entries, off-puck defensive play, and structural impact a model would catch.",
+      why: "Fast, repeatable per-game evaluation of a player's box-score contribution.",
+      limit: "Box-score-only — misses zone entries, off-puck defensive play, and structural impact a model would catch. Not shown on the dashboard this season (not rebuilt).",
       related: ["gar", "xgar", "ixg"],
       keywords: "game score per game value composite box score",
     },
@@ -458,7 +478,7 @@ window.GLOSSARY_DATA = {
       id: "ixg", section: "value",
       name: "ixG — Individual Expected Goals",
       def: "Sum of the expected-goal value of every unblocked shot a player took (xG model v2).",
-      explain: "ixG converts a player's unblocked shots into expected goals using the v2 model. v2 is trained on three seasons (2023-24, 2024-25, 2025-26) with a season feature so it scores each year at that year's finishing rates, correcting a drift in shot type conversion (tip ins especially). A 30 foot wrister might be worth about 0.04 xG and a slot one timer about 0.25 xG. Summed across the season this is the player's individual chance creation. Comparing ixG to actual goals diagnoses shooting luck: above ixG is hot, below is cold.",
+      explain: "ixG converts a player's unblocked shots into expected goals using the v2 model. v2 is trained on three seasons (2023-24, 2024-25, 2025-26) with a season feature so it scores each year at that year's finishing rates, correcting a drift in shot type conversion (tip ins especially). The model is frozen: 2026-27 shots are scored with the 2025-26 season setting, and it is not retrained during the season. A 30 foot wrister might be worth about 0.04 xG and a slot one timer about 0.25 xG. Summed across the season this is the player's individual chance creation. Empty-net shots are excluded, so empty-net goals are not in ixG. Comparing ixG to actual goals diagnoses shooting luck: above ixG is hot, below is cold.",
       tiers: [
         { tier: "Replacement", range: "≤ 5" },
         { tier: "Below avg.", range: "5 – 10" },
@@ -1060,7 +1080,7 @@ window.GLOSSARY_DATA = {
     {
       id: "qoc", section: "usage",
       name: "QoC (Quality of Competition), 5v5",
-      def: "Strength of the opponents a player faces at 5v5, measured by their 5v5 RAPM.",
+      def: "Strength of the opponents a player faces at 5v5, measured by their 5v5 RAPM (Early sample).",
       explain: "QoC measures who a player lines up against at 5v5. For every 5v5 stint it takes the average 5v5 RAPM (total xG per 60) of the five opponents on the ice, weighted by time, across the player's season. The headline value shown is a percentile within position group (forwards versus defensemen) among skaters with at least 200 5v5 minutes, with the raw xG per 60 alongside. Higher means tougher competition. Spread across a roster is small because everyone eventually plays everyone.",
       tiers: [
         { tier: "Sheltered", range: "≤ 20th pctile" },
@@ -1070,14 +1090,14 @@ window.GLOSSARY_DATA = {
         { tier: "Pure shutdown", range: "≥ 80th pctile" },
       ],
       why: "Context for shutdown roles. Explains why an elite defensive player's raw numbers can look modest.",
-      limit: "QoC spread is small and noisy on one season, so read it as a soft signal, not a precise ranking.",
+      limit: `QoC spread is small and noisy, so read it as a soft signal, not a precise ranking. Early sample: it is built from ${GLOSSARY_SEASON.label} RAPM. ${GLOSSARY_SEASON.note}`,
       related: ["qot", "rapm", "legacy-rebuild"],
       keywords: "qoc quality of competition opponent strength matchup 5v5 rapm percentile",
     },
     {
       id: "qot", section: "usage",
       name: "QoT (Quality of Teammates), 5v5",
-      def: "Strength of the teammates a player skates with at 5v5, measured by their 5v5 RAPM.",
+      def: "Strength of the teammates a player skates with at 5v5, measured by their 5v5 RAPM (Early sample).",
       explain: "QoT measures who a player skates with at 5v5. For every 5v5 stint it takes the average 5v5 RAPM (total xG per 60) of the four teammates on the ice, weighted by time, across the player's season. The headline value shown is a percentile within position group (forwards versus defensemen) among skaters with at least 200 5v5 minutes, with the raw xG per 60 alongside. A bottom six winger who gets a few minutes with the top line carries a QoT halo that inflates his own numbers. Spread is wider than QoC and usually matters more.",
       tiers: [
         { tier: "Bottom of the lineup", range: "≤ 20th pctile" },
@@ -1087,7 +1107,7 @@ window.GLOSSARY_DATA = {
         { tier: "Top line or pair", range: "≥ 80th pctile" },
       ],
       why: "Identifies teammate effects, where a player's raw numbers are inflated or dragged by linemates rather than his own play.",
-      limit: "It does not say which way causation runs; sometimes the player drives the linemate, not the reverse.",
+      limit: `It does not say which way causation runs; sometimes the player drives the linemate, not the reverse. Early sample: it is built from ${GLOSSARY_SEASON.label} RAPM. ${GLOSSARY_SEASON.note}`,
       related: ["qoc", "rapm", "legacy-rebuild"],
       keywords: "qot quality of teammates linemates wowy 5v5 rapm percentile",
     },
@@ -1095,7 +1115,7 @@ window.GLOSSARY_DATA = {
       id: "legacy-rebuild", section: "value",
       name: "Legacy, being rebuilt",
       def: "A label marking a value that still comes from the old pipeline while its replacement is built.",
-      explain: "The 2025-26 analytics rebuild replaced the core models (expected goals, 5v5 and special teams RAPM, Quality of Competition and Teammates, and goalie GSAX). Some downstream values have not been rebuilt yet, including GAR, Game Score, the composite rating, Contract Value, and the Simulator. Anything tagged Legacy, being rebuilt is still computed the old way and should be read with that in mind until it is updated. (xGAR now uses v2 ixG and is no longer legacy.)",
+      explain: `The analytics rebuild replaced the core models (expected goals, 5v5 and special teams RAPM, Quality of Competition and Teammates, and goalie GSAX), and the Players, Teams and Goalies pages now show ${GLOSSARY_SEASON.label} regular-season data only. Values that have not been rebuilt for ${GLOSSARY_SEASON.label} (GAR, Game Score, the GAR offense/defense split, sustainability score, the composite rating and Contract Value) are hidden rather than shown beside this season's numbers. The Simulator still uses multi-season talent estimates.`,
       why: "Keeps the dashboard honest about which numbers reflect the new models and which are still on the old pipeline.",
       limit: "Legacy values can disagree with the rebuilt metrics because they use the old expected goals and the old RAPM.",
       related: ["rapm", "ixg", "gsax"],

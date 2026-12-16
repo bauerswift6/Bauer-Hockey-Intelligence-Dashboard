@@ -1,6 +1,6 @@
 /* =========================================================
    Player Compare — dual/triple comparison with radar chart,
-   season trend, shot charts, career trajectory, contract value.
+   season trend, shot charts, career trajectory. (Contract value hidden: built on GAR.)
    ========================================================= */
 
 (function () {
@@ -135,21 +135,26 @@
     { label: "Shots", getValue: (p) => p.current_season?.shots, better: "high" },
     { label: "Shooting %", getValue: (p) => p.current_season?.shooting_pct, better: "high",
       fmtFn: (v) => v == null ? "—" : (v < 1 ? (v * 100).toFixed(1) + "%" : v.toFixed(1) + "%") },
-    { label: "TOI/GP", getValue: (p) => p.current_season?.toi_per_game, better: "high",
-      fmtFn: (v) => v ? String(v) : "—" },
+    // toi_per_game is "MM:SS" (MoneyPuck all-situations TOI/GP); compare in seconds.
+    { label: "TOI/GP", getValue: (p) => {
+        const t = p.current_season?.toi_per_game;
+        if (!t) return null;
+        const [m, sec] = String(t).split(":").map(Number);
+        return Number.isFinite(m) ? m * 60 + (sec || 0) : null;
+      }, better: "high",
+      fmtFn: (v) => v == null ? "—" : `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` },
     { label: "PP Points", getValue: (p) => p.current_season?.pp_pts, better: "high" },
   ];
 
   const ADV_ROWS = [
-    { label: "GAR", getValue: (p) => p.advanced?.gar, better: "high",
-      tip: "Goals Above Replacement — total goal value vs a replacement-level player.", dp: 2 },
+    // GAR row hidden (2025-26 composite value, not rebuilt for this season).
     { label: "xGAR", getValue: (p) => p.advanced?.xgar, better: "high",
-      tip: "Expected GAR — luck-stripped GAR built from expected goals.", dp: 2 },
-    { label: "iCF / 60", getValue: (p) => p.advanced?.icf_60, better: "high",
+      tip: "Expected goals above a positional replacement baseline, from individual xG (empty-net shots excluded).", dp: 2 },
+    { label: "iCF/60 (all situations)", getValue: (p) => p.advanced?.icf_60, better: "high",
       tip: "Individual Corsi For per 60 — shot-attempt rate.", dp: 2 },
     { label: "iFF (total)", getValue: (p) => p.advanced?.iff, better: "high",
       tip: "Individual Fenwick For — total unblocked attempts." },
-    { label: "ixG / 60", getValue: (p) => p.advanced?.ixg_60, better: "high",
+    { label: "ixG/60 (all situations)", getValue: (p) => p.advanced?.ixg_60, better: "high",
       tip: "Individual Expected Goals per 60.", dp: 2 },
     { label: "iHDCF (total)", getValue: (p) => p.advanced?.ihdcf, better: "high",
       tip: "Individual high-danger chances for." },
@@ -201,15 +206,14 @@
 
     // Six axes:
     // Offense (ixG/60), Defense (inverted xGA/60), Possession (CF%), Shot Quality (HDCF%),
-    // Durability (GP), Value (GAR)
+    // Durability (GP). The Value (GAR) axis is hidden with GAR.
     // Each player normalized to 0-100 against a fixed scale max for that axis.
     const SCALES = {
       offense: 1.5,         // ixG/60 max
       defense: 3.0,         // xGA/60 max (inverted)
       possession: 60,       // on-ice CF% max
       shot_quality: 60,     // on-ice xGF% as proxy for shot quality
-      durability: 82,       // GP max
-      value: 18,            // GAR max
+      durability: 84,       // GP max (84-game schedule from 2026-27)
     };
 
     const slots = players.filter(Boolean).slice(0, 3);
@@ -222,11 +226,10 @@
       const possession = clamp(((adv.onice_cf_pct || 0) - 40) * 5, 0, 100);
       const shot_quality = clamp(((adv.onice_xgf_pct || 0) - 40) * 5, 0, 100);
       const durability = clamp((cs.gp || 0) / SCALES.durability * 100, 0, 100);
-      const value = clamp((adv.gar || 0) / SCALES.value * 100, 0, 100);
 
       return {
         label: p.bio.name,
-        data: [offense, defense, possession, shot_quality, durability, value],
+        data: [offense, defense, possession, shot_quality, durability],
         backgroundColor: hexToRgba(COLORS[i], 0.18),
         borderColor: COLORS[i],
         borderWidth: 2,
@@ -238,7 +241,7 @@
     state.radarChart = new Chart(canvas, {
       type: "radar",
       data: {
-        labels: ["Offense (ixG/60)", "Defense (xGA inv)", "Possession (CF%)", "Shot Quality (xGF%)", "Durability (GP)", "Value (GAR)"],
+        labels: ["Offense (ixG/60, all situations)", "Defense (xGA inv)", "Possession (CF%)", "Shot Quality (xGF%)", "Durability (GP)"],
         datasets,
       },
       options: {
@@ -529,6 +532,7 @@
   // ---------------------------------------------------------------------------
   // "You Might Also Compare" — suggested matchups by position+age
   // ---------------------------------------------------------------------------
+  const SHOW_SUGGESTED = false;   // "You Might Also Compare" hidden (code kept)
   async function renderSuggestedMatchups(players) {
     const wrap = document.getElementById("compare-suggested");
     if (!wrap) return;
@@ -561,7 +565,7 @@
           <div class="similar-card suggest-card" data-name="${esc(s.name)}">
             <div class="similar-name">${esc(s.name)}</div>
             <div class="similar-meta">${esc(s.team)} &middot; ${esc(s.position)}</div>
-            <div class="similar-stat"><span>GAR</span> <strong>${s.gar != null ? s.gar : "—"}</strong></div>
+            <div class="similar-stat"><span>Zone Start %</span> <strong>${s.zone_start_pct != null ? s.zone_start_pct + "%" : "—"}</strong></div>
             <button class="add-suggested-btn">Compare with ${esc(slots[0].bio.name.split(' ').pop())}</button>
           </div>
         `).join("")}
@@ -619,8 +623,8 @@
         <div class="chart-wrap career-wrap"><canvas id="compare-career"></canvas></div>
       </div>
 
-      <div class="compare-stat-block" id="compare-contract"></div>
-      <div class="compare-stat-block" id="compare-suggested"></div>
+      <!-- Contract value section hidden: built on GAR (2025-26 composite). -->
+      <!-- "You Might Also Compare" hidden (code kept: renderSuggestedMatchups). -->
     `;
 
     results.hidden = false;
@@ -630,8 +634,7 @@
     renderTrend(players);
     renderCareerTrajectory(players);
     renderShotComparison(players);
-    renderContractValue(players);
-    renderSuggestedMatchups(players);
+    if (SHOW_SUGGESTED) renderSuggestedMatchups(players);
   }
 
   function filterByTemplate(rows, template) {
@@ -642,10 +645,7 @@
     if (template === "defense") {
       return rows.filter((r) => /\+\/-|HDSV|MDSV|GAA|SV%|GSAX|xGA|CF%|xGF%/i.test(r.label));
     }
-    if (template === "contract") {
-      // Show only the flag GAR/xGAR rows; verdict block does the work
-      return rows.filter((r) => /GAR|GP/i.test(r.label));
-    }
+    // "contract" template removed with the contract value section (GAR hidden).
     if (template === "playoff") {
       // Trim to durability + scoring; playoff data isn't in current_season
       return rows.filter((r) => /GP|G|A|PTS|\+\/-|TOI/i.test(r.label));

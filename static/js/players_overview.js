@@ -14,14 +14,13 @@
     { id: "points", label: "Points",          source: "skaters", key: "points",     fmt: (v) => v, suffix: "" },
     { id: "goals",  label: "Goals",           source: "skaters", key: "goals",      fmt: (v) => v, suffix: "" },
     { id: "assists",label: "Assists",         source: "skaters", key: "assists",    fmt: (v) => v, suffix: "" },
-    // Legacy, being rebuilt: GAR is a composite value. xGAR now uses v2 ixG.
-    { id: "gar",    label: "GAR (legacy)",    source: "skaters", key: "gar",        fmt: (v) => v.toFixed(2), suffix: "" },
+    // GAR card hidden: GAR is a 2025-26 composite value, not rebuilt for this season.
     { id: "xgar",   label: "xGAR",            source: "skaters", key: "xgar",       fmt: (v) => v.toFixed(2), suffix: "" },
     { id: "xgf_pct",label: "xGF%",            source: "skaters", key: "xgf_pct",    fmt: (v) => v.toFixed(2), suffix: "%", minToi: 300 },
     { id: "cf_pct", label: "CF% (Corsi)",     source: "skaters", key: "cf_pct",     fmt: (v) => v.toFixed(2), suffix: "%", minToi: 300 },
     { id: "hdcf_pct",label: "HDCF%",          source: "skaters", key: "hdcf_pct",   fmt: (v) => v.toFixed(2), suffix: "%", minToi: 300 },
-    { id: "ixg_60", label: "ixG per 60",      source: "skaters", key: "ixg_60",     fmt: (v) => v.toFixed(2), suffix: "", minToi: 200 },
-    { id: "icf_60", label: "iCF per 60",      source: "skaters", key: "icf_60",     fmt: (v) => v.toFixed(2), suffix: "", minToi: 200 },
+    { id: "ixg_60", label: "ixG/60 (5v5)",    source: "skaters", key: "ixg_60",     fmt: (v) => v.toFixed(2), suffix: "", minToi: 200 },
+    { id: "icf_60", label: "iCF/60 (5v5)",    source: "skaters", key: "icf_60",     fmt: (v) => v.toFixed(2), suffix: "", minToi: 200 },
     { id: "rel_cf_pct",label: "Relative CF%", source: "skaters", key: "rel_cf_pct", fmt: (v) => (v >= 0 ? "+" : "") + v.toFixed(2), suffix: "%", minToi: 300 },
     { id: "zone_start_pct",label: "Zone Start %", source: "skaters", key: "zone_start_pct", fmt: (v) => v.toFixed(1), suffix: "%", minToi: 300 },
     { id: "gsax",   label: "GSAX (Goalies)",  source: "goalies", key: "gsax",       fmt: (v) => v.toFixed(2), suffix: "" },

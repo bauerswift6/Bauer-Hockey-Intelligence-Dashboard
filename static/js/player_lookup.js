@@ -257,7 +257,6 @@
       return [{ label: "Advanced stats", value: '<span class="muted">Not available from MoneyPuck for this player</span>' }];
     }
     return [
-      { label: "GAR", value: fmt(adv.gar) },
       { label: "xGAR", value: fmt(adv.xgar) },
       { label: "iCF", value: fmt(adv.icf) },
       { label: "iFF", value: fmt(adv.iff) },
@@ -517,6 +516,7 @@
   // ---------------------------------------------------------------------------
   // Similar players
   // ---------------------------------------------------------------------------
+  const SHOW_SIMILAR = false;   // Similar Players card hidden (code kept)
   async function loadSimilar(playerId) {
     try {
       const r = await fetch(`/api/player/${playerId}/similar`);
@@ -532,13 +532,13 @@
       }
       wrap.innerHTML = `
         <h3 class="player-stat-card-title">Similar Players</h3>
-        <p class="player-similar-sub">Closest matches by GAR proxy and zone-start usage.</p>
+        <p class="player-similar-sub">Same position group, closest offensive zone-start share.</p>
         <div class="similar-grid">
           ${data.similar.map((s) => `
             <div class="similar-card" data-name="${esc(s.name)}">
               <div class="similar-name">${esc(s.name)}</div>
               <div class="similar-meta">${esc(s.team)} &middot; ${esc(s.position)}</div>
-              <div class="similar-stat"><span>GAR</span> <strong>${fmt(s.gar)}</strong></div>
+              <div class="similar-stat"><span>Zone Start %</span> <strong>${s.zone_start_pct != null ? fmt(s.zone_start_pct, "%", 1) : "—"}</strong></div>
               <div class="similar-stat"><span>GP</span> <strong>${fmt(s.games)}</strong></div>
             </div>
           `).join("")}
@@ -551,19 +551,10 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Analytics section — composite rating + RAPM (Phase 3)
+  // Analytics section — RAPM (display season)
   // ---------------------------------------------------------------------------
-  let _compositeCache = null;
   let _rapmCache = null;
 
-  async function getComposite() {
-    if (_compositeCache) return _compositeCache;
-    try {
-      const r = await fetch("/api/composite-ratings");
-      _compositeCache = await r.json();
-    } catch (e) { _compositeCache = { built: false }; }
-    return _compositeCache;
-  }
   async function getRapm() {
     if (_rapmCache) return _rapmCache;
     try {
@@ -633,65 +624,61 @@
     return s;
   }
 
+  // RAPM card: display-season 5v5 RAPM + PP offense, Early sample tag and note,
+  // 5v5 / PP minutes and model skater counts beside the values. No ranks.
+  // (The GAR Component Breakdown stays hidden; it needs /api/composite-ratings,
+  // which serves the 2025-26 composite, so the card no longer calls it.)
   async function loadAnalytics(playerId, isGoalie, name) {
     const wrap = document.getElementById("player-analytics");
     if (!wrap) return;
+    const ctx = window.dashUtil.rapmContext();
+    const title = `RAPM <span class="subtitle">— ${esc(ctx.seasonLabel)} 5v5 (xG/60)</span>${ctx.tagHtml}`;
 
     if (isGoalie) {
       wrap.innerHTML = `
         <h3 class="player-stat-card-title">Analytics</h3>
-        <p class="muted">Composite Rating and RAPM are skater metrics — not computed for goalies.
+        <p class="muted">RAPM is a skater metric — not computed for goalies.
         See the Goalies page for goalie-specific advanced stats.</p>`;
       return;
     }
 
-    const [comp, rapm] = await Promise.all([getComposite(), getRapm()]);
-
-    const compRows = (comp && comp.built && comp.full_dataset) ? comp.full_dataset : [];
-    const qualified = compRows.filter((r) => r.sample_size_flag === "ok");
-    const row = qualified.find((r) => r.player_id === playerId);
-    const rank = row ? qualified.findIndex((r) => r.player_id === playerId) + 1 : null;
-
+    const rapm = await getRapm();
     const rapmRows = (rapm && rapm.trained && (rapm.full_dataset || [])) || [];
     const rapmRow = rapmRows.find((r) => r.player_id === playerId);
+    const note = `<p class="early-sample-note">${ctx.early ? "Early sample. " : ""}${esc(ctx.note)}</p>`;
 
-    if (!row) {
+    if (!rapmRow) {
       wrap.innerHTML = `
-        <h3 class="player-stat-card-title">Analytics <span class="subtitle">— composite rating model</span></h3>
-        <p class="muted">${esc(name)} did not clear the 300 even-strength-minute threshold this
-        season, so no composite rating was computed.</p>`;
+        <h3 class="player-stat-card-title">${title}</h3>
+        <p class="muted">${esc(name)} has no ${esc(ctx.seasonLabel)} 5v5 RAPM yet (no 5v5 stints this season).</p>
+        ${note}`;
       return;
     }
 
-    const compCls = row.composite_rating > 1.5 ? "lb-comp-green"
-                  : row.composite_rating >= 0.5 ? "lb-comp-gold"
-                  : row.composite_rating >= 0 ? "lb-comp-neutral" : "lb-comp-red";
-    const bars = COMPONENT_LABELS.map(([k, lbl]) => componentBar(lbl, row[k])).join("");
-    const interp = buildInterpretation(row, row.position);
+    const f = (v) => (v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(3));
+    const mins = (v) => (v == null ? "—" : Math.round(v).toLocaleString() + " min");
+    const n5 = ctx.nSkaters5v5 ? `${Number(ctx.nSkaters5v5).toLocaleString()} skaters` : "";
+    const nst = ctx.nSkatersSt ? `${Number(ctx.nSkatersSt).toLocaleString()} skaters` : "";
+    const ppHtml = rapmRow.pp_offense != null ? `
+      <div class="pa-section-label">Power play — offense ${ctx.tagHtml}</div>
+      <div class="pa-rapm-row">
+        <div class="pa-rapm-stat"><span>PP Offense</span><strong>${f(rapmRow.pp_offense)}</strong></div>
+        <div class="pa-rapm-stat"><span>PP TOI</span><strong>${mins(rapmRow.pp_toi_minutes)}</strong></div>
+        ${nst ? `<div class="pa-rapm-stat"><span>Model</span><strong>${esc(nst)}</strong></div>` : ""}
+      </div>` : "";
 
-    let rapmHtml = '<p class="muted">RAPM not available for this player.</p>';
-    if (rapmRow) {
-      const f = (v) => (v >= 0 ? "+" : "") + Number(v).toFixed(3);
-      rapmHtml = `
-        <div class="pa-rapm-row">
-          <div class="pa-rapm-stat"><span>Total RAPM</span><strong>${f(rapmRow.total_rapm)}</strong></div>
-          <div class="pa-rapm-stat"><span>Offensive</span><strong>${f(rapmRow.offensive_rapm)}</strong></div>
-          <div class="pa-rapm-stat"><span>Defensive</span><strong>${f(rapmRow.defensive_rapm)}</strong></div>
-        </div>`;
-    }
-
-    // 2026-06-07: section was titled "Composite Rating" until GAR was
-    // unified with composite_war on the same display scale. We now show the
-    // six component z-scores under a "GAR Component Breakdown" header so the
-    // user sees exactly how their GAR was constructed.
-    // REBUILD HIDDEN: the GAR Component Breakdown (composite_war headline + the six
-    // component z-score bars) is a DERIVED, not-rebuilt surface — hidden until the
-    // composite rebuild. The RAPM block below is the rebuilt 5v5 RAPM and stays.
-    // (compCls / row.composite_rating / bars / interp retained above for restore.)
     wrap.innerHTML = `
-      <h3 class="player-stat-card-title">RAPM <span class="subtitle">— 2025-26 5v5 (xG/60)</span></h3>
-      <div class="pa-section-label">RAPM — even-strength impact</div>
-      ${rapmHtml}
+      <h3 class="player-stat-card-title">${title}</h3>
+      <div class="pa-section-label">RAPM — 5v5 impact</div>
+      <div class="pa-rapm-row">
+        <div class="pa-rapm-stat"><span>Total RAPM</span><strong>${f(rapmRow.total_rapm)}</strong></div>
+        <div class="pa-rapm-stat"><span>Offensive</span><strong>${f(rapmRow.offensive_rapm)}</strong></div>
+        <div class="pa-rapm-stat"><span>Defensive</span><strong>${f(rapmRow.defensive_rapm)}</strong></div>
+        <div class="pa-rapm-stat"><span>5v5 TOI</span><strong>${mins(rapmRow.toi_5v5_minutes ?? rapmRow.toi_minutes)}</strong></div>
+        ${n5 ? `<div class="pa-rapm-stat"><span>Model</span><strong>${esc(n5)}</strong></div>` : ""}
+      </div>
+      ${ppHtml}
+      ${note}
     `;
   }
 
@@ -713,7 +700,7 @@
       </div>
 
       <div class="player-stat-card player-analytics-card" id="player-analytics">
-        <h3 class="player-stat-card-title">RAPM <span class="subtitle">— 2025-26 5v5 (xG/60)</span></h3>
+        <h3 class="player-stat-card-title">RAPM <span class="subtitle">— 5v5 (xG/60)</span></h3>
         <p class="muted">Loading…</p>
       </div>
 
@@ -722,7 +709,8 @@
       ${careerTableHTML(p, "regular")}
       ${careerTableHTML(p, "playoff")}
 
-      <div class="player-stat-card" id="player-similar-wrap">
+      <!-- Similar Players hidden (code kept: loadSimilar). -->
+      <div class="player-stat-card" id="player-similar-wrap" hidden style="display:none">
         <h3 class="player-stat-card-title">Similar Players</h3>
         <p class="muted">Loading…</p>
       </div>
@@ -737,13 +725,14 @@
     // Always load league rankings under the headshot
     loadRankings(p.bio.id);
 
-    // Analytics section — composite rating + RAPM (skaters only)
+    // Analytics section — RAPM (skaters only)
     loadAnalytics(p.bio.id, isG, p.bio.name);
 
     // Skaters get shot chart; for goalies, show a skip note
     if (!isG) {
       loadShotChart(p.bio.id);
-      loadSimilar(p.bio.id);
+      // Similar Players is hidden; loadSimilar() kept for restore.
+      if (SHOW_SIMILAR) loadSimilar(p.bio.id);
     } else {
       const status = document.getElementById("player-shot-chart-status");
       if (status) status.textContent = "Shot map is for skaters only.";

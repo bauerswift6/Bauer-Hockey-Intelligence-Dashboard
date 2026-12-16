@@ -184,8 +184,43 @@ window.dashUtil = (function () {
     return "F";
   }
 
+  // Display-season analytics context injected by the server
+  // (window.ANALYTICS_META from model/season_meta_<season>.json).
+  function analyticsMeta() {
+    return window.ANALYTICS_META || {};
+  }
+
+  // RAPM "Early sample" context, shown wherever RAPM (or QoC/QoT, which are
+  // built from RAPM) appears. The tag is removed only by the season meta flag
+  // rapm_early_sample, which is never cleared automatically.
+  function rapmContext() {
+    const m = analyticsMeta();
+    const r = m.rapm || {};
+    const early = r.early_sample !== false;
+    const note = r.note ||
+      "Built only from this season's games. Single player values are noisy, especially defense, and can be far from a player's true level.";
+    const n5 = r.n_skaters_5v5, nst = r.n_skaters_st;
+    const through = r.data_through || m.data_through;
+    return {
+      early,
+      note,
+      nSkaters5v5: n5,
+      nSkatersSt: nst,
+      dataThrough: through,
+      seasonLabel: m.season_label || "",
+      tagHtml: early ? `<span class="early-sample-tag" title="${escHtml(note)}">Early sample</span>` : "",
+      sampleText: [
+        m.season_label ? `${m.season_label} games only` : "",
+        n5 ? `${Number(n5).toLocaleString()} skaters in the 5v5 model` : "",
+        through ? `data through ${through}` : "",
+      ].filter(Boolean).join(" · "),
+    };
+  }
+
   return {
     escHtml,
+    analyticsMeta,
+    rapmContext,
     buildLeaderboard,
     formatPct,
     formatNum,

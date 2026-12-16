@@ -19,3 +19,9 @@ model/rapm_stints_*.parquet
 model/shots_xg_*.parquet
 model/shifts_supplement_*.parquet
 model/shifts_dataset.parquet
+# 2026-27 in-season caches (rebuilt by model/refresh_2026_27.py)
+model/season_cache/shots_20262027.parquet
+model/season_cache/shifts_20262027.parquet
+model/season_cache/fetch_log_20262027.csv
+model/season_cache/goalie_ids_20262027.json
+model/.staging_2026_27_*/

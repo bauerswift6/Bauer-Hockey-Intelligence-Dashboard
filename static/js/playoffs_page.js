@@ -15,7 +15,8 @@
     if (!s) return `<div class="series-card series-card-tbd"><span>TBD</span></div>`;
     const top = s.top_seed || {};
     const bot = s.bottom_seed || {};
-    let statusText = "Not started";
+    const prePlayoffs = ["preseason", "regular"].includes(window.SEASON_STATE);
+    let statusText = prePlayoffs ? "Projected" : "Not started";
     let statusClass = "status-pending";
     if (s.complete) { statusText = "Complete"; statusClass = "status-complete"; }
     else if (s.started) { statusText = "In progress"; statusClass = "status-active"; }
@@ -156,8 +157,10 @@
     util.buildLeaderboard({
       container,
       id: "po-team-analytics",
-      title: "Playoff Team Analytics — 5v5",
-      subtitle: "How each remaining team is performing in the playoffs. xGF% is the consensus best possession-quality stat — CF% rewards volume, HDCF% rewards inner-slot chances.",
+      title: fallback ? "Team Analytics — 5v5 (regular season)" : "Playoff Team Analytics — 5v5",
+      subtitle: fallback
+        ? "The playoffs have not started, so this shows every team's regular-season 5v5 play. xGF% is the consensus best possession-quality stat — CF% rewards volume, HDCF% rewards inner-slot chances."
+        : "How each remaining team is performing in the playoffs. xGF% is the consensus best possession-quality stat — CF% rewards volume, HDCF% rewards inner-slot chances.",
       ehBanner: true,
       sourceLabel: fallback ? `${fallback}` : "Source: MoneyPuck (playoffs split, 5v5)",
       columns: [
@@ -188,7 +191,7 @@
     const currentRound = bracketData?.current_round;
     if (!currentRound || !bracketData?.rounds) {
       if (spinner) spinner.hidden = true;
-      container.innerHTML = `<p class="no-games-msg">No active playoff series.</p>`;
+      container.innerHTML = `<p class="no-games-msg">${["preseason", "regular"].includes(window.SEASON_STATE) ? "No projected matchups available." : "No active playoff series."}</p>`;
       container.hidden = false;
       return;
     }
@@ -215,7 +218,7 @@
 
     if (!activeSeries.length) {
       if (spinner) spinner.hidden = true;
-      container.innerHTML = `<p class="no-games-msg">No active series right now.</p>`;
+      container.innerHTML = `<p class="no-games-msg">${["preseason", "regular"].includes(window.SEASON_STATE) ? "No projected matchups available." : "No active series right now."}</p>`;
       container.hidden = false;
       return;
     }
@@ -257,7 +260,7 @@
               <img src="${util.escHtml(s.t2_logo || '')}" class="form-team-logo" alt="" loading="lazy" />
             </div>
           </div>
-          <div class="series-history-meta">Round ${s.round} · series ${s.t1_wins}-${s.t2_wins}${s.complete ? " (complete)" : ""}</div>
+          <div class="series-history-meta">${["preseason", "regular"].includes(window.SEASON_STATE) ? "Projected first-round matchup" : `Round ${s.round} · series ${s.t1_wins}-${s.t2_wins}${s.complete ? " (complete)" : ""}`}</div>
           <table class="data-table series-history-table">
             <thead><tr><th>Date</th><th>Result</th><th>Score</th></tr></thead>
             <tbody>${rows}</tbody>

@@ -5853,3 +5853,32 @@ a:hover { color: var(--accent); opacity: 0.85; text-decoration: underline; }
 /* Legacy header elements hidden / reset (not in DOM but keep for safety) */
 .site-title, .brief-date, .header-tag,
 .header-left, .header-right { display: none !important; }
+
+/* =========================================================
+   Season analytics: date label + Early sample tag
+   ========================================================= */
+.analytics-through {
+  font-size: 0.78rem;
+  color: var(--subtext);
+  letter-spacing: 0.03em;
+  margin: 0.5rem 1.5rem 0.75rem;
+}
+.early-sample-tag {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gold);
+  border: 1px solid var(--gold);
+  border-radius: 3px;
+  padding: 0.05rem 0.35rem;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+  cursor: help;
+}
+.early-sample-note {
+  font-size: 0.78rem;
+  color: var(--subtext);
+  margin: 0.25rem 0 0.75rem;
+}
